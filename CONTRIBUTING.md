@@ -2,6 +2,8 @@
 
 Start in the folder containing `build.sh`. Use the [path guide](STRUCTURE.md) to trace the behavior you want to change.
 
+See the [contributor notes](CONTRIBUTOR_NOTES.md) for architecture, performance decisions and the Apple Books comparison.
+
 ## Build on macOS
 
 Use a local Blood compiler, Python 3 and Apple's command line tools with a macOS SDK. Check that your shell can find the tools.
