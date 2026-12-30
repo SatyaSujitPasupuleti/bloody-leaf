@@ -1,0 +1,97 @@
+namespace leafcore
+
+// The AppKit monitor retains this state between callbacks. Each event replaces
+// action and interrupt. Action 0 passes through, 1 consumes, 2 turns, and
+// 3 through 6 are start, move, end, cancel respectively.
+@repr(C) @derive(Copy) pub struct Input {
+    horizontal: f64 = 0.0
+    vertical: f64 = 0.0
+    travel: f64 = 0.0
+    last: f64 = 0.0
+    axis: i64 = 0
+    turned: i64 = 0
+    action: i32 = 0
+    interrupt: i32 = 0
+    direction: i64 = 0
+}
+
+@derive(Copy) pub struct Wheel {
+    x: f64
+    y: f64
+    time: f64
+    phase: i64 = 0
+    precise: bool = false
+    inverted: bool = false
+    momentum: bool = false
+    swipe: bool = false
+    pdf: bool = false
+}
+
+pub fn input(previous: Input, event: Wheel) -> Input {
+    let next = Input { action: 0, interrupt: 0, direction: 0, ..previous }
+    if event.momentum {
+        if next.axis == 1 || event.x.abs() > event.y.abs() { next.action = 1 }
+        return next
+    }
+    let began = (event.phase & 1) != 0
+    if !event.pdf && !event.swipe && event.precise && event.phase != 0 {
+        if began || (event.phase & 32) != 0 || previous.action == 5 || previous.action == 6 {
+            if next.axis == 1 { next.interrupt = 1 }
+            next.axis = 0
+            next.horizontal = 0.0
+            next.vertical = 0.0
+        }
+        next.horizontal = next.horizontal + if event.inverted { -event.x } else { event.x }
+        next.vertical = next.vertical + event.y
+        let cancelled = (event.phase & 16) != 0
+        let end = cancelled || (event.phase & 8) != 0
+        let deciding = next.axis == 0 && !end
+        if deciding { next.axis = axis(next.horizontal, next.vertical) }
+        if next.axis == 1 {
+            next.action = if cancelled { 6 } else if end { 5 } else if deciding { 3 } else { 4 }
+        }
+        // Preserve travel until the caller emits the final zero-delta sample.
+        if end { next.axis = 0 }
+        return next
+    }
+    if event.swipe || began || event.time - next.last > 0.28 {
+        next.travel = 0.0
+        next.turned = 0
+    }
+    next.last = event.time
+    if !event.swipe && event.x.abs() <= event.y.abs() { return next }
+    next.travel = next.travel + event.x
+    let threshold: i64 = if event.swipe || !event.precise { 1 } else { 30 }
+    next.direction = gesture(next.travel.round().to_i64(), threshold, next.turned, 0)
+    next.action = 1
+    if next.direction != 0 {
+        next.turned = 1
+        next.action = 2
+    }
+    next
+}
+
+test "trackpad phases, cancelled takeover and zero delta release" {
+    let first = Wheel { x: 9.0, y: 1.0, time: 1.0, phase: 1, precise: true, inverted: true }
+    let a = input(Input {}, first)
+    assert a.action == 3 && a.horizontal == -9.0
+    let b = input(a, Wheel { phase: 4, ..first })
+    assert b.action == 4 && b.horizontal == -18.0
+    let c = input(b, Wheel { phase: 8, x: 0.0, ..first })
+    assert c.action == 5 && c.axis == 0 && c.horizontal == -18.0
+    let d = input(b, first)
+    assert d.interrupt == 1 && d.action == 3 && d.horizontal == -9.0
+    assert input(d, Wheel { phase: 16, ..first }).action == 6
+    assert input(c, Wheel { momentum: true, ..first }).action == 1
+    assert input(a, Wheel { x: 0.0, y: 9.0, ..first }).action == 0
+}
+
+test "discrete turns and precise PDF travel" {
+    let wheel = Wheel { x: -20.0, y: 0.0, time: 1.0, pdf: true, precise: true, phase: 4 }
+    let a = input(Input {}, wheel)
+    assert a.action == 1
+    let b = input(a, wheel)
+    assert b.action == 2 && b.direction == 1
+    assert input(b, wheel).action == 1
+    assert input(b, Wheel { swipe: true, x: 1.0, ..wheel }).direction == -1
+}

@@ -1,0 +1,65 @@
+namespace reader
+
+@export("move_leaf")
+pub fn step(index: i64, delta: i64, count: i64) -> i64 {
+    leafcore.step(index, delta, count)
+}
+
+@export("book_percent")
+pub fn progress(index: i64, fraction: i64, count: i64) -> i64 {
+    leafcore.progress(index, fraction, count)
+}
+
+@export("shelf_match")
+pub fn matches(section: i64, opened: i64, percent: i64, favorite: i64, pdf: i64, cloud: i64) -> i64 {
+    leafcore.matches(section, opened, percent, favorite, pdf, cloud)
+}
+
+@export("leaf_gesture")
+pub fn gesture(distance: i64, threshold: i64, consumed: i64, momentum: i64) -> i64 {
+    leafcore.gesture(distance, threshold, consumed, momentum)
+}
+
+@export("leaf_weighted")
+pub fn weighted(before: i64, length: i64, fraction: i64, total: i64) -> i64 {
+    leafcore.weighted(before, length, fraction, total)
+}
+
+@export("leaf_can_trim")
+pub fn can_trim(opened: i64, waiting: i64, preparing: i64) -> i64 {
+    leafcore.can_trim(opened, waiting, preparing)
+}
+
+
+@export("leaf_axis")
+pub fn axis(horizontal: f64, vertical: f64) -> i64 {
+    leafcore.axis(horizontal, vertical)
+}
+
+@repr(C) @derive(Copy) pub struct Grid {
+    columns: i64
+    pitch: f64
+    height: f64
+    top: f64
+    stride: f64
+    bottom: f64
+    first: i64
+    end: i64
+}
+
+@export("leaf_grid")
+pub fn grid(width: f64, low: f64, high: f64, count: i64, scoped: i64, labels: i64) -> Grid {
+    let style = leafcore.ShelfStyle { scoped: scoped != 0, labels: labels != 0 }
+    let g = leafcore.grid(width, low, high, count, style)
+    Grid { columns: g.columns, pitch: g.pitch, height: g.height, top: g.top, stride: g.stride, bottom: g.bottom, first: g.first, end: g.end }
+}
+
+@export("leaf_pressure")
+pub fn pressure_action(warning: i64, normal: i64, suspended: i64, occupied: i64) -> i64 {
+    leafcore.pressure_action(warning, normal, suspended, occupied)
+}
+
+@export("leaf_curl")
+pub fn curl_sample(x: f64, time: f64, width: f64, last: f64, stamp: f64, speed: f64, span: f64) -> leafcore.Curl {
+    leafcore.curl(x, time, width, last, stamp, speed, span)
+}

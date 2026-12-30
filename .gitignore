@@ -1,0 +1,53 @@
+# macOS and local editor state
+.DS_Store
+._*
+.vscode/
+.idea/
+*.swp
+*~
+
+# Blood builds, local toolchains and release packages
+.build/
+.blood/
+.cache/
+DerivedData/
+*.app/
+*.dSYM/
+*.o
+*.profraw
+*.profdata
+/Leaf*.zip
+
+# Screenshots, temporary libraries and test artifacts
+*.png
+*.log
+*.tmp
+*.trace/
+*.epub
+*.pdf
+/work/
+/tmp/
+/screenshots/
+/test-results/
+/Eval/*.jsonl
+/Eval/*.csv
+
+# Generated benchmark recordings. Keep baseline.json and Baseline.md.
+/Eval/history/
+/Eval/latest.json
+/Eval/Latest.md
+/Eval/cold-reader.json
+/Eval/comparison.json
+/Eval/Comparison.md
+/Eval/cover.json
+/Eval/Cover.md
+/Eval/preload.json
+/Eval/Preload.md
+
+# Python test tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/

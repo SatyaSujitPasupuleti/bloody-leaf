@@ -1,0 +1,379 @@
+namespace reader
+
+priv extern service Controls {
+    @objc("type") fn event(e: View) -> View
+    @objc("target") fn target(e: View) -> View
+    @objc("nodeType") fn kind(e: View) -> u16
+    @objc("nodeName") fn name(e: View) -> View
+    @objc("metaKey") fn meta(e: View) -> bool
+    @objc("shiftKey") fn shift(e: View) -> bool
+    @objc("keyCode") fn key(e: View) -> i32
+    @objc("preventDefault") fn stop(e: View)
+    @objc("focus") fn focus(e: View)
+    @objc("blur") fn blur(e: View)
+    @objc("value") fn value(e: View) -> View
+    @objc("setScrollTop:") fn scroll(e: View, y: i32)
+    @objc("removeLastObject") fn pop(list: View)
+    @objc("indexOfObject:") fn index(list: View, item: View) -> i64
+    @objc("lastPathComponent") fn last(text: View) -> View
+    @objc("stringByRemovingPercentEncoding") fn decode(text: View) -> Option<View>
+    @objc("removeEventListener:listener:useCapture:") fn unlisten(doc: View, event: View, target: View, capture: bool)
+}
+
+priv fn popup_close(owner: View) needs { Dom, Kit, App } {
+    if state(owner,c"popup") == 0 { return }
+    let popup = el(member(owner,c"document"),c"popup")
+    conceal(popup,true)
+    Dom.text(popup,caption(c""))
+    assign(owner,c"popup",0)
+    assign(owner,c"actions",0)
+    assign(owner,c"queryInput",0)
+}
+priv fn popup_open(owner: View, kind: std.ffi.CStr, left: bool) -> View needs { Dom, Kit, App, CurlView, Controls } {
+    clear_sheet(owner)
+    set_count(owner,c"dragging",0)
+    popup_close(owner)
+    let doc = member(owner,c"document")
+    let popup = el(doc,c"popup")
+    assign(owner,c"popup",caption(kind).raw)
+    assign(owner,c"actions",Kit.list(Kit.array()).raw)
+    css(popup,c"left",if left { caption(c"18px") } else { caption(c"calc(100vw - 288px)") })
+    css(popup,c"top",caption(c"68px"))
+    conceal(popup,false)
+    Controls.scroll(popup,0)
+    popup
+}
+priv fn add_label(doc: View, container: View, tag: std.ffi.CStr, text: View) -> View needs { Kit, Dom } {
+    let child = Dom.create(doc,caption(tag))
+    Dom.text(child,text)
+    let _ = Dom.append(container,child)
+    child
+}
+priv fn action_button(owner: View, container: View, text: View, action: std.ffi.CStr, value: View) -> View needs { App, Dom, Kit } {
+    let b = add_label(member(owner,c"document"),container,c"button",text)
+    attr(b,c"data-action",caption(action))
+    if value.raw != 0 {
+        let actions = member(owner,c"actions")
+        attr(b,c"data-slot",digits(Kit.count(actions)))
+        Kit.append(actions,value)
+    }
+    b
+}
+priv fn begin_reading(owner: View, book: View, pdf: bool) needs { App, Kit, Dom, Shelf, Messages } {
+    let doc = member(owner,c"document")
+    let reader = el(doc,c"reader")
+    if Dom.has(reader,caption(c"hidden")) || counter(owner,c"isPDF") != (if pdf { 1 } else { 0 }) {
+        assign(owner,c"history",Kit.list(Kit.array()).raw)
+    }
+    popup_close(owner)
+    set_count(owner,c"isPDF",if pdf { 1 } else { 0 })
+    conceal(reader,false)
+    conceal(el(doc,c"appearance"),pdf)
+    conceal(el(doc,c"find"),pdf)
+    conceal(el(doc,c"page"),pdf)
+    conceal(el(doc,c"pages"),pdf)
+    conceal(el(doc,c"previous"),pdf)
+    conceal(el(doc,c"next"),pdf)
+    Dom.text(el(doc,c"titleBar"),fallback(lookup_field(book,c"title"),caption(c"")))
+    let marks = lookup_field(book,c"marks")
+    if marks.raw == 0 {
+        marks = Kit.list(Kit.array())
+        let old = lookup_field(book,c"mark")
+        if old.raw != 0 {
+            let a = Kit.map(Kit.dictionary())
+            put_field(a,c"i",old)
+            put_field(a,c"f",lookup_field(book,c"markedOffset"))
+            Kit.append(marks,a)
+        }
+    }
+    assign(owner,c"marks",marks.raw)
+    if pdf {
+        attr(reader,c"class",caption(c""))
+        set_count(owner,c"chapterIndex",numeric(lookup_field(book,c"index")))
+    }
+}
+priv fn bookmark_state(owner: View, toggle: bool) needs { App, Kit, Dom, Messages, Shelf, Views } {
+    let marks = member(owner,c"marks")
+    if marks.raw == 0 { return }
+    let pdf = counter(owner,c"isPDF") != 0
+    let current = counter(owner,c"chapterIndex")
+    let found = false
+    let list = Kit.list(Kit.array())
+    for i in 0i64..Kit.count(marks) {
+        let mark = Kit.at(marks,i)
+        let col = if !pdf && numeric(lookup_field(mark,c"i")) == current { locate_point(owner,mark) } else { 0.0 }
+        if pages.marked(numeric(lookup_field(mark,c"i")).to_i32(),current.to_i32(),if pdf { 1 } else { 0 },col,counter(owner,c"position").to_f64(),counter(owner,c"columns").to_f64()) != 0 { found = true }
+        else { Kit.append(list,mark) }
+    }
+    if toggle {
+        if !found {
+            let a = member(owner,c"lastAnchor")
+            if pdf {
+                a = Kit.map(Kit.dictionary())
+                put_field(a,c"i",Kit.integer(Kit.number(),current))
+            }
+            if a.raw != 0 { Kit.append(list,a) }
+        }
+        found = !found
+        assign(owner,c"marks",list.raw)
+        post_event(owner,c"marks",0,list)
+    }
+    let b = el(member(owner,c"document"),c"bookmark")
+    attr(b,c"title",if found { caption(c"Remove bookmark") } else { caption(c"Add bookmark") })
+    attr(b,c"aria-pressed",if found { caption(c"true") } else { caption(c"false") })
+}
+priv fn contents_menu(owner: View) needs { Kit, Dom, App, Controls, CurlView, Messages } {
+    let popup = popup_open(owner,c"contents",true)
+    let doc = member(owner,c"document")
+    let history = member(owner,c"history")
+    if history.raw != 0 && Kit.count(history) != 0 {
+        let _ = action_button(owner,popup,caption(c"Go Back"),c"history",View { raw: 0 })
+    }
+    let _ = add_label(doc,popup,c"strong",caption(c"Bookmarks"))
+    let marks = member(owner,c"marks")
+    let names = member(owner,c"chapterNames")
+    let pdf = counter(owner,c"isPDF") != 0
+    if Kit.count(marks) == 0 { let _ = add_label(doc,popup,c"small",caption(c"No bookmarks yet")) }
+    for j in 0i64..Kit.count(marks) {
+        let mark = Kit.at(marks,j)
+        let i = numeric(lookup_field(mark,c"i"))
+        if i < 0 || (!pdf && i >= Kit.count(names)) { continue }
+        let label = if pdf { Kit.join(caption(c"Page "),digits(i+1)) } else { Kit.join(Kit.at(names,i),Kit.join(caption(c" · "),units(field_number(mark,c"f",0.0).round(),c"%"))) }
+        let _ = action_button(owner,popup,label,c"go",mark)
+    }
+    if pdf { return }
+    let _ = add_label(doc,popup,c"strong",caption(c"Contents"))
+    for i in 0i64..Kit.count(names) {
+        let point = Kit.map(Kit.dictionary())
+        put_field(point,c"i",Kit.integer(Kit.number(),i))
+        let b = action_button(owner,popup,Kit.at(names,i),c"go",point)
+        if i == counter(owner,c"chapterIndex") { attr(b,c"class",caption(c"selected")) }
+    }
+}
+priv fn choices(owner: View, popup: View, key: std.ffi.CStr, title: std.ffi.CStr, values: std.ffi.CStr, default_value: std.ffi.CStr) needs { Kit, App, Dom, Type, Messages } {
+    let _ = add_label(member(owner,c"document"),popup,c"strong",caption(title))
+    let current = fallback(lookup_field(member(owner,c"prefs"),key),caption(default_value))
+    let options = Type.split(caption(values),caption(c"|"))
+    for i in 0i64..Kit.count(options) {
+        let value = Kit.at(options,i)
+        let selected = if named(caption(key),c"spacing") { Messages.double(current) == Messages.double(value) } else { Kit.equal(value,current) }
+        let text = if selected { Kit.join(caption(c"✓  "),value) } else { value }
+        let _ = action_button(owner,popup,text,key,value)
+    }
+}
+priv fn appearance_menu(owner: View) needs { Kit, Dom, App, Controls, CurlView, Messages, Type } {
+    let popup = popup_open(owner,c"appearance",false)
+    let doc = member(owner,c"document")
+    let prefs = member(owner,c"prefs")
+    let _ = add_label(doc,popup,c"strong",Kit.join(caption(c"Text size · "),digits(field_number(prefs,c"size",18.0).to_i64())))
+    let row = layer(doc,popup,c"sizes")
+    css(row,c"display",caption(c"flex"))
+    let _ = action_button(owner,row,caption(c"A−"),c"smaller",View { raw: 0 })
+    let _ = action_button(owner,row,caption(c"A+"),c"larger",View { raw: 0 })
+    let _ = action_button(owner,popup,if field_number(prefs,c"curl",1.0) != 0.0 { caption(c"✓  Page curl") } else { caption(c"Page curl") },c"curl",View { raw: 0 })
+    choices(owner,popup,c"theme",c"Theme",c"auto|paper|quiet|light",c"auto")
+    choices(owner,popup,c"layout",c"Layout",c"One page|Two pages|Auto",c"One page")
+    choices(owner,popup,c"font",c"Font",c"Georgia|Palatino|Helvetica Neue",c"Georgia")
+    choices(owner,popup,c"spacing",c"Line spacing",c"1.3|1.48|1.7",c"1.48")
+}
+priv fn change_type(owner: View, key: View, value: View) needs { Kit, Dom, App, Controls, CurlView, Messages, Type, Shelf, Views } {
+    let prefs = member(owner,c"prefs")
+    if named(key,c"smaller") || named(key,c"larger") {
+        let next = field_number(prefs,c"size",18.0) + (if named(key,c"smaller") { -1.0 } else { 1.0 })
+        put_field(prefs,c"size",Kit.integer(Kit.number(),std.num.clamp(next,13.0,32.0).to_i64()))
+    } else if named(key,c"curl") {
+        put_field(prefs,c"curl",Messages.boolean(Kit.number(),field_number(prefs,c"curl",1.0)==0.0))
+    } else if named(key,c"spacing") { put_field(prefs,c"spacing",App.real(Kit.number(),Messages.double(value))) }
+    else if value.raw != 0 { Kit.put(prefs,value,key) }
+    put_field(prefs,c"layoutVersion",Kit.integer(Kit.number(),2))
+    post_event(owner,c"settings",0,prefs)
+    paginate(owner,member(owner,c"lastAnchor"))
+    appearance_menu(owner)
+}
+
+priv fn search_menu(owner: View) needs { Dom, Kit, App, Controls, CurlView } {
+    let popup = popup_open(owner,c"find",false)
+    let doc = member(owner,c"document")
+    let q = Dom.create(doc,caption(c"input"))
+    attr(q,c"type",caption(c"search"))
+    attr(q,c"placeholder",caption(c"Find in book"))
+    let _ = Dom.append(popup,q)
+    assign(owner,c"queryInput",q.raw)
+    Controls.focus(q)
+    attr(layer(doc,popup,c"matches"),c"id",caption(c"results"))
+}
+priv fn show_matches(owner: View, data: View) needs { App, Kit, Dom } {
+    if state(owner,c"queryInput") == 0 || numeric(lookup_field(data,c"id")) != counter(owner,c"searchId") { return }
+    let doc = member(owner,c"document")
+    let out = el(doc,c"results")
+    Dom.text(out,caption(c""))
+    let hits = lookup_field(data,c"hits")
+    let names = member(owner,c"chapterNames")
+    if Kit.count(hits) == 0 { let _ = add_label(doc,out,c"small",caption(c"No matches")) }
+    for i in 0i64..Kit.count(hits) {
+        let hit = Kit.at(hits,i)
+        let chapter = numeric(lookup_field(hit,c"i"))
+        if chapter < 0 || chapter >= Kit.count(names) { continue }
+        let label = Kit.join(Kit.at(names,chapter),Kit.join(caption(c" — "),lookup_field(hit,c"preview")))
+        let _ = action_button(owner,out,label,c"go",hit)
+    }
+}
+priv fn delay_action(owner: View, name: std.ffi.CStr, delay: f64) needs { Kit, Views } {
+    let selector = Kit.selector(name)
+    Views.cancel(Kit.lookup(c"NSObject"),owner,selector,0)
+    Views.schedule(owner,selector,0,delay)
+}
+@export("leaf_reader_timeout")
+pub fn reader_timeout(raw: u64, action: u64) {
+    provide { Kit, Dom, App, Controls, Shelf, Messages, Views, Dialog, CurlView } {
+        let owner = View { raw }
+        let doc = member(owner,c"document")
+        if doc.raw == 0 || state(owner,c"web") == 0 || App.hidden(member(owner,c"web")) { return }
+        if action == Kit.selector(c"readerSearch") {
+            let input = member(owner,c"queryInput")
+            if input.raw == 0 { return }
+            let term = Dialog.trim(Controls.value(input),Dialog.spaces(Dialog.set()))
+            if Kit.length(term) > 0 { post_event(owner,c"search",counter(owner,c"searchId"),term) }
+        } else if action == Kit.selector(c"readerResize") && counter(owner,c"isPDF") == 0 {
+            clear_sheet(owner)
+            paginate(owner,member(owner,c"lastAnchor"))
+        } else if action == Kit.selector(c"readerIdle") {
+            if state(owner,c"popup") == 0 && counter(owner,c"isPDF") == 0 { attr(el(doc,c"reader"),c"data-idle",caption(c"1")) }
+        } else if action == Kit.selector(c"readerToast") { conceal(el(doc,c"toast"),true) }
+    }
+}
+priv fn wake_reader(owner: View) needs { Dom, Kit, Views, App } {
+    Dom.remove(el(member(owner,c"document"),c"reader"),caption(c"data-idle"))
+    delay_action(owner,c"readerIdle",2.2)
+}
+priv fn show_notice(owner: View, message: View) needs { Kit, Views, Dom, App } {
+    let toast = el(member(owner,c"document"),c"toast")
+    Dom.text(toast,message)
+    conceal(toast,false)
+    delay_action(owner,c"readerToast",2.6)
+}
+priv fn go_to_point(owner: View, point: View, remember: bool) needs { Kit, App, Shelf, Dom, Messages, Views, CurlView } {
+    let chapter = numeric(lookup_field(point,c"i"))
+    let pdf = counter(owner,c"isPDF") != 0
+    clear_sheet(owner)
+    if remember {
+        let anchor = member(owner,c"lastAnchor")
+        if pdf {
+            anchor = Kit.map(Kit.dictionary())
+            put_field(anchor,c"i",Kit.integer(Kit.number(),counter(owner,c"chapterIndex")))
+        }
+        if anchor.raw != 0 { Kit.append(member(owner,c"history"),anchor) }
+    }
+    if pdf { post_event(owner,c"pdfpage",chapter,View { raw: 0 }); return }
+    if chapter == counter(owner,c"chapterIndex") { paginate(owner,point); return }
+    assign(owner,c"destination",point.raw)
+    post_event(owner,c"jump",chapter,View { raw: 0 })
+}
+priv fn end_reading(owner: View) needs { Kit, App, Shelf, Dom, Views, Messages, CurlView } {
+    clear_sheet(owner)
+    set_count(owner,c"dragging",0)
+    popup_close(owner)
+    let doc = member(owner,c"document")
+    conceal(el(doc,c"reader"),true)
+    Dom.text(el(doc,c"text"),caption(c""))
+    assign(owner,c"textMap",0)
+    assign(owner,c"lastAnchor",0)
+    assign(owner,c"chapterNames",0)
+    assign(owner,c"chapterFiles",0)
+    assign(owner,c"history",0)
+    assign(owner,c"marks",0)
+    assign(owner,c"destination",0)
+    post_event(owner,c"back",0,View { raw: 0 })
+}
+priv fn clicked(owner: View, button: View, action: View) needs { App, Kit, Dom, Views, Shelf, Messages, Controls, CurlView, Type } {
+    let value = View { raw: 0 }
+    if Dom.has(button,caption(c"data-slot")) { let .Some(slot) = Dom.get(button,caption(c"data-slot")) else { return }
+
+        let list = member(owner,c"actions")
+        if list.raw != 0 && numeric(slot) < Kit.count(list) { value = Kit.at(list,numeric(slot)) }
+    }
+    if named(action,c"contents") { contents_menu(owner); return }
+    if named(action,c"appearanceMenu") { appearance_menu(owner); return }
+    if named(action,c"searchMenu") { search_menu(owner); return }
+    if named(action,c"back") { end_reading(owner); return }
+    if named(action,c"toggleMark") { bookmark_state(owner,true) }
+    else if named(action,c"turn(-1)") || named(action,c"turn(1)") {
+        turn_input(owner,Kit.integer(Kit.number(),if named(action,c"turn(1)") { 1 } else { -1 }),false)
+    } else if named(action,c"go") && value.raw != 0 { go_to_point(owner,value,true) }
+    else if named(action,c"history") {
+        let list = member(owner,c"history")
+        if Kit.count(list) != 0 {
+            let item = Messages.retain(Kit.at(list,Kit.count(list)-1))
+            Controls.pop(list)
+            go_to_point(owner,item,false)
+            Kit.release(item)
+        }
+    } else { change_type(owner,action,value); return }
+    popup_close(owner)
+}
+priv fn link_to(owner: View, link: View) needs { Kit, App, Shelf, Dom, Views, Messages, CurlView, Controls, Type } {
+    let parts = Type.split(link,caption(c"#"))
+    let target = Kit.map(Kit.dictionary())
+    let index = counter(owner,c"chapterIndex")
+    if Kit.length(Kit.at(parts,0)) > 0 {
+        let .Some(file) = Controls.decode(Kit.at(parts,0)) else { return }
+        let files = member(owner,c"chapterFiles")
+        index = Controls.index(files,Controls.last(file))
+        if index < 0 || index >= Kit.count(files) { return }
+    }
+    put_field(target,c"i",Kit.integer(Kit.number(),index))
+    if Kit.count(parts)>1 {
+        if Controls.decode(Kit.at(parts,1)) is .Some(fragment) { put_field(target,c"id",fragment) }
+    }
+    go_to_point(owner,target,true)
+}
+@export("leaf_reader_event")
+pub fn reader_event(raw: u64, action: u64, value: u64) {
+    provide { App, Kit, Dom, Controls, Views, Shelf, Messages, CurlView, Type, Indexer } {
+        let owner = View { raw }
+        if state(owner,c"document") == 0 || state(owner,c"web") == 0 || App.hidden(member(owner,c"web")) { return }
+        let e = View { raw: value }
+        let kind = Controls.event(e)
+        wake_reader(owner)
+        if named(kind,c"mousemove") { return }
+        let node = Controls.target(e)
+        if named(kind,c"input") {
+            if node.raw == state(owner,c"queryInput") {
+                set_count(owner,c"searchId",counter(owner,c"searchId")+1)
+                let doc = member(owner,c"document")
+                let out = el(doc,c"results")
+                Dom.text(out,caption(c""))
+                if Kit.length(Controls.value(node)) != 0 {
+                    let _ = add_label(doc,out,c"small",caption(c"Searching…"))
+                    delay_action(owner,c"readerSearch",0.3)
+                }
+            }
+            return
+        }
+        if named(kind,c"keydown") {
+            let code = Controls.key(e)
+            let key = if code == 27 { "Escape" } else if code == 70 { "f" } else if code == 37 { "ArrowLeft" } else if code == 39 { "ArrowRight" } else if code == 34 { "PageDown" } else if code == 33 { "PageUp" } else if code == 32 { " " } else { "" }
+            let op = pages.reader_key(key,counter(owner,c"dragging").to_i32(),if state(owner,c"popup") != 0 { 1 } else { 0 },0,if named(Controls.name(node),c"INPUT") { 1 } else { 0 },if Controls.meta(e) { 1 } else { 0 },counter(owner,c"isPDF").to_i32(),if Controls.shift(e) { 1 } else { 0 })
+            if op != 0 { Controls.stop(e) }
+            if op == 2 { clear_sheet(owner); set_count(owner,c"dragging",0) }
+            else if op == 3 { popup_close(owner) }
+            else if op == 4 { end_reading(owner) }
+            else if op == 5 { search_menu(owner) }
+            else if op != 0 { popup_close(owner); turn_input(owner,Kit.integer(Kit.number(),op.to_i64()),false) }
+            if code != 13 { return }
+        }
+        while Controls.kind(node) == 1 {
+            if Dom.has(node,caption(c"data-href")) { let .Some(link) = Dom.get(node,caption(c"data-href")) else { return }
+ Controls.stop(e); link_to(owner,link); return }
+            if Dom.has(node,caption(c"data-action")) { let .Some(command) = Dom.get(node,caption(c"data-action")) else { return }
+
+                if !named(kind,c"keydown") { Controls.blur(node); clicked(owner,node,command) }
+                return
+            }
+            if node.raw == el(member(owner,c"document"),c"popup").raw { return }
+            let .Some(parent) = CurlView.parent(node) else { return }
+            node = parent
+        }
+        if state(owner,c"popup") != 0 { popup_close(owner) }
+    }
+}

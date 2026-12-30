@@ -1,0 +1,99 @@
+namespace reader
+
+@repr(transparent) @derive(Copy) priv struct Event { priv raw: u64 }
+priv extern service Events {
+    @objc("type") fn kind(e: Event) -> i64
+    @objc("timestamp") fn time(e: Event) -> f64
+    @objc("phase") fn phase(e: Event) -> i64
+    @objc("momentumPhase") fn momentum(e: Event) -> i64
+    @objc("deltaX") fn swipe(e: Event) -> f64
+    @objc("scrollingDeltaX") fn dx(e: Event) -> f64
+    @objc("scrollingDeltaY") fn dy(e: Event) -> f64
+    @objc("hasPreciseScrollingDeltas") fn precise(e: Event) -> bool
+    @objc("isDirectionInvertedFromDevice") fn inverted(e: Event) -> bool
+}
+
+@export("leaf_input")
+pub fn input_event(move state: leafcore.Input, raw: u64, pdf: i64) -> leafcore.Input {
+    provide { Events } {
+        let e = Event { raw }
+        // NSEventTypeSwipe does not support the scrollingDelta selectors.
+        let wheel = if Events.kind(e) == 31 {
+            leafcore.Wheel { x: Events.swipe(e), y: 0.0, time: Events.time(e), swipe: true }
+        } else {
+            leafcore.Wheel { x: Events.dx(e), y: Events.dy(e), time: Events.time(e),
+                phase: Events.phase(e), momentum: Events.momentum(e) != 0,
+                precise: Events.precise(e), inverted: Events.inverted(e), pdf: pdf != 0 }
+        }
+        leafcore.input(state, wheel)
+    }
+}
+
+// One immutable 128-byte snapshot per active scroll event. Keeping state
+// on the owner avoids mutable captures in the AppKit event monitor.
+@repr(C) @derive(Copy) priv struct Interaction { input: leafcore.Input, curl: leafcore.Curl }
+priv extern service Monitor {
+    fn route(owner: u64, value: u64) -> u64 = "leaf_route_event"
+    @objc_block("repeatable") fn handler(f: u64 -> u64) -> objc.ObjcBlock<fn(u64) -> u64>
+    @objc("addLocalMonitorForEventsMatchingMask:handler:") fn install(cls: View, mask: u64, block: u64) -> View
+    @objc("dataWithBytes:length:") fn snapshot(cls: View, bytes: Interaction, length: u64) -> View
+    @objc("getBytes:length:") fn read(data: View, mut bytes: Interaction, length: u64)
+    fn release(block: u64) = "_Block_release"
+    fn wheel(move previous: leafcore.Input, event: u64, pdf: i64) -> leafcore.Input = "leaf_input"
+    fn turn(pdf: u64, direction: i64) = "leaf_pdf_turn"
+}
+
+priv fn resting() -> leafcore.Curl {
+    leafcore.Curl { x: 0.0, stamp: 0.0, speed: 0.0, span: 0.0, distance: 0.0, velocity: 0.0, direction: 0, commit: 0 }
+}
+
+priv fn drag_event(owner: View, phase: i32, curl: leafcore.Curl) needs { Kit, App } {
+    let name = if phase == 3 { caption(c"start") } else if phase == 4 { caption(c"move") }
+        else if phase == 5 { caption(c"end") } else { caption(c"cancel") }
+    let args = Kit.list(Kit.array())
+    Kit.append(args,name)
+    Kit.append(args,Kit.integer(Kit.number(),curl.direction))
+    Kit.append(args,App.real(Kit.number(),curl.distance))
+    Kit.append(args,App.real(Kit.number(),curl.velocity))
+    Kit.append(args,Kit.integer(Kit.number(),curl.commit))
+    App.send(owner,caption(c"dragPage"),args)
+}
+
+@export("leaf_route_event")
+pub fn route_event(raw: u64, value: u64) -> u64 {
+    provide { Kit, App, Views, Events, Monitor, Covers } {
+        let owner = View { raw }
+        let .Some(window) = Views.window(View { raw: value }) else { return value }
+        if window.raw != state(owner,c"window") || state(owner,c"active") == 0 { return value }
+        let pdf = member(owner,c"pdf")
+        let visible = pdf.raw != 0 && !App.hidden(pdf)
+        let key = Kit.selector(c"leafDragState")
+        let saved = Views.associated(raw,key)
+        let previous = Interaction { input: leafcore.Input {}, curl: resting() }
+        if saved != 0 { Monitor.read(View { raw: saved },mut previous,128) }
+        let input = Monitor.wheel(previous.input,value,if visible { 1 } else { 0 })
+        let curl = previous.curl
+        if input.interrupt != 0 { drag_event(owner,6,resting()) }
+        if input.action == 2 {
+            if visible { Monitor.turn(pdf.raw,input.direction) }
+            else { App.send(owner,caption(c"turn"),Kit.integer(Kit.number(),input.direction)) }
+        } else if input.action >= 3 {
+            if input.action == 3 { curl = resting() }
+            let width = Kit.bounds(member(owner,c"web")).w
+            curl = leafcore.curl(input.horizontal,Events.time(Event { raw: value }),width,curl.x,curl.stamp,curl.speed,curl.span)
+            drag_event(owner,input.action,curl)
+        }
+        let next = Monitor.snapshot(Covers.data(),Interaction { input, curl },128)
+        Views.associate(raw,key,next.raw,1)
+        if input.action == 0 { value } else { 0 }
+    }
+}
+
+priv fn install_input(owner: View) needs { App, Kit, Monitor } {
+    let raw = owner.raw
+    let handler = Monitor.handler({ value => Monitor.route(raw,value) })
+    // NSEventMaskScrollWheel and NSEventMaskSwipe.
+    let monitor = Monitor.install(App.event(),2147483648+4194304,objc.address(handler))
+    Monitor.release(objc.take(move handler))
+    assign(owner,c"gestureMonitor",monitor.raw)
+}

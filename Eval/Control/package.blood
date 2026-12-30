@@ -1,0 +1,8 @@
+Package {
+    name: "control"
+    entry: "control.main"
+    ffi: Ffi {
+        symbols: ["NSApplication","sharedApplication","run"]
+        macos: Link { frameworks: ["AppKit"] }
+    }
+}

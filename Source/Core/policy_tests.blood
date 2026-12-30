@@ -1,0 +1,98 @@
+namespace leafcore
+
+test "reader boundaries" {
+    assert step(0, -1, 3) == 0
+    assert step(2, 1, 3) == 2
+    assert progress(1, 50, 3) == 50
+    assert matches(1, 1, 100, 0, 0, 0) == 0
+    assert matches(6, 0, 0, 0, 1, 0) == 0
+}
+
+test "trackpad gestures" {
+    assert gesture(-29, 30, 0, 0) == 0
+    assert gesture(-30, 30, 0, 0) == 1
+    assert gesture(48, 30, 0, 0) == -1
+    assert gesture(70, 30, 1, 0) == 0
+    assert gesture(-70, 30, 0, 1) == 0
+    assert gesture(1, 1, 0, 0) == -1
+}
+
+test "long and short chapters" {
+    assert weighted(200, 600, 50, 1000) == 50
+    assert weighted(800, 200, 100, 1000) == 100
+}
+
+test "retain reader through open, pending selection, and archive preparation" {
+    assert can_trim(0, 0, 0) == 1
+    assert can_trim(1, 0, 0) == 0
+    assert can_trim(0, 1, 0) == 0
+    assert can_trim(0, 0, 1) == 0
+}
+
+test "empty and extreme navigation requests" {
+    assert step(1, 1, 0) == -1
+    assert step(std.i64.MAX, 1, 12) == 11
+    assert step(std.i64.MIN, -1, 12) == 0
+    assert step(4, -2, 6) == 2
+    assert gesture(-1, 0, 0, 0) == 0
+}
+
+test "book progress is clamped to a page or chapter" {
+    assert progress(0, 100, 0) == 0
+    assert progress(-2, -1, 4) == 0
+    assert progress(10, 120, 4) == 100
+    assert weighted(20, 60, 101, 100) == 80
+    assert weighted(20, 60, -1, 100) == 20
+    assert weighted(0, 0, 0, 0) == 0
+}
+
+test "native shelf section identifiers" {
+    assert matches(0, 0, 0, 0, 0, 0) == 1
+    assert matches(1, 1, 99, 0, 0, 0) == 1
+    assert matches(1, 0, 0, 0, 0, 0) == 0
+    assert matches(2, 0, 0, 1, 0, 0) == 1
+    assert matches(3, 0, 100, 0, 0, 0) == 1
+    assert matches(4, 0, 0, 0, 1, 0) == 1
+    assert matches(5, 0, 0, 0, 0, 1) == 1
+    assert matches(6, 0, 0, 0, 0, 0) == 1
+}
+
+test "axis lock keeps diagonal motion neutral" {
+    assert axis(3.99, 0.0) == 0
+    assert axis(-4.0, 0.0) == 1
+    assert axis(10.0, 10.0) == 0
+    assert axis(-5.0, -6.0) == -1
+    assert axis(12.0, -10.0) == 1
+}
+
+test "visible shelf rows include one row of overscan" {
+    let initial = grid(920.0, 0.0, 744.0, 80, ShelfStyle {})
+    assert initial.columns == 4
+    assert initial.pitch == 216.0
+    assert initial.first == 0 && initial.end == 12
+    let scoped = grid(920.0, 1000.0, 1744.0, 15, ShelfStyle { scoped: true, labels: true })
+    assert scoped.first == 4 && scoped.end == 15
+    assert scoped.top == 137.0
+    let empty = grid(0.0, 0.0, 0.0, 0, ShelfStyle {})
+    assert empty.columns == 1 && empty.end == 0
+}
+
+test "memory recovery rewarms only an idle suspended shelf" {
+    assert pressure_action(1, 0, 0, 0) == -1
+    assert pressure_action(1, 1, 1, 0) == -1
+    assert pressure_action(0, 1, 1, 0) == 1
+    assert pressure_action(0, 1, 1, 1) == 0
+    assert pressure_action(0, 1, 0, 0) == 0
+    assert pressure_action(0, 0, 1, 0) == 0
+}
+
+test "curl release, hold, reverse and resize" {
+    let a = curl(-55.0, 1.0, 1120.0, 0.0, 0.0, 0.0, 0.0)
+    assert a.commit == 1 && a.direction == -1
+    let b = curl(a.x, 1.2, 820.0, a.x, a.stamp, a.speed, a.span)
+    assert b.commit == 0 && b.span == a.span && b.velocity == 0.0
+    let c = curl(220.0, 1.3, 820.0, b.x, b.stamp, b.speed, b.span)
+    assert c.commit == 1 && c.direction == 1
+    let d = curl(12.0, 1.32, 820.0, c.x, c.stamp, c.speed, c.span)
+    assert d.commit == 0 && d.velocity < 0.0
+}

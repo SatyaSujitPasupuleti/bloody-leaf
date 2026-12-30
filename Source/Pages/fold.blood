@@ -1,0 +1,93 @@
+namespace pages
+
+// The fold uses 53 doubles per frame. Distances are CSS pixels.
+@repr(C) pub struct Fold {
+    origin: f64
+    spine: f64
+    axis: f64
+    radius: f64
+    tilt: f64
+    top: f64
+    bottom: f64
+    translation: f64
+    fold: f64
+    band: f64
+    shadow: f64
+    angle: f64
+    direction: f64
+    verso: f64
+    points: [f64; 39]
+}
+
+priv fn mirror(x: f64, width: f64, dir: i32) -> f64 {
+    if dir > 0 { x } else { width - x }
+}
+
+pub fn fold_frame(width: f64, height: f64, t: f64, lift: f64, dir: i32, spread: i32) -> Fold {
+    let spine = if spread != 0 { width / 2.0 } else { 0.0 }
+    let axis = width * (1.0 - t)
+    let radius = lift * std.num.min(95.0, width * 0.1)
+    let tilt = lift * height * 0.075
+    let leading = if spread != 0 { axis } else { 2.0 * axis - width }
+    let top = leading + tilt * 0.7
+    let bottom = leading - tilt
+    let sign: f64 = if dir > 0 { 1.0 } else { -1.0 }
+    // sin(k*pi/12), mirrored at the midpoint. Emit the front, back and
+    // vertical coordinate together to avoid crossing into the DOM per vertex.
+    let sine: [f64; 7] = [0.0, 0.25881904510252074, 0.5, 0.7071067811865476,
+                0.8660254037844386, 0.9659258262890683, 1.0]
+    let points: [f64; 39] = [0.0; 39]
+    for k in 0u64..13 {
+        let v = k.to_f64() / 12.0
+        let index = if k <= 6 { k } else { 12u64 - k }
+        let front = mirror(crease(spine, axis, radius, tilt, v, sine[index]), width, dir)
+        points[k * 3] = front
+        points[k * 3 + 1] = if spread != 0 { mirror(spine, width, dir) } else { front }
+        points[k * 3 + 2] = v * height
+    }
+    Fold {
+        origin: mirror(0.0, width, dir), spine, axis, radius, tilt,
+        top: mirror(if spread != 0 { std.num.min(spine, top) } else { top }, width, dir),
+        bottom: mirror(if spread != 0 { std.num.min(spine, bottom) } else { bottom }, width, dir),
+        translation: sign * if spread != 0 { std.num.max(0.0, leading) } else { leading },
+        fold: if spread != 0 { std.num.max(spine, axis) } else { axis },
+        band: std.num.max(2.0, radius * 1.7),
+        shadow: std.num.min(95.0, width * 0.11),
+        angle: if dir > 0 { 90.0 } else { 270.0 },
+        direction: sign, verso: mirror(spine, width, dir), points
+    }
+}
+
+pub fn swipe(dx: f64, dy: f64) -> i32 {
+    if dx.abs() <= 45.0 || dx.abs() <= dy.abs() * 1.4 { 0 }
+    else if dx < 0.0 { 1 } else { -1 }
+}
+
+pub fn marked(chapter: i32, current: i32, pdf: i32, col: f64, start: f64, count: f64) -> i32 {
+    if chapter == current && (pdf != 0 || (col >= start && col < start + count)) { 1 } else { 0 }
+}
+
+test "mirror folds and distinguish swipes from scrolling" {
+    let a = fold_frame(1000.0, 700.0, 0.6, 1.0, 1, 1)
+    let b = fold_frame(1000.0, 700.0, 0.6, 1.0, -1, 1)
+    assert a.top + b.top == 1000.0 && a.bottom + b.bottom == 1000.0
+    assert a.translation == -b.translation && a.fold == 500.0
+    assert swipe(-46.0, 0.0) == 1 && swipe(46.0, 0.0) == -1
+    assert swipe(45.0, 0.0) == 0 && swipe(60.0, 50.0) == 0
+    assert marked(3, 3, 0, 5.0, 4.0, 2.0) == 1
+    assert marked(3, 3, 0, 6.0, 4.0, 2.0) == 0
+    assert marked(4, 3, 1, 4.0, 4.0, 2.0) == 0
+}
+
+test "all thirteen crease samples mirror on reversal and stop at a spread spine" {
+    let left = fold_frame(800.0, 600.0, 0.6, 0.95, 1, 0)
+    let right = fold_frame(800.0, 600.0, 0.6, 0.95, -1, 0)
+    let spread = fold_frame(800.0, 600.0, 0.8, 0.59, 1, 1)
+    for k in 0u64..13 {
+        let i = k * 3
+        assert (left.points[i] + right.points[i] - 800.0).abs() < 0.00001
+        assert left.points[i] == left.points[i + 1]
+        assert spread.points[i] >= 400.0 && spread.points[i + 1] == 400.0
+        assert (left.points[i + 2] - k.to_f64() * 50.0).abs() < 0.00001
+    }
+}

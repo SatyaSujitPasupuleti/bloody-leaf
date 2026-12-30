@@ -1,0 +1,174 @@
+namespace reader
+
+priv extern service CurlView {
+    @objc("cloneNode:") fn clone(node: View, deep: bool) -> View
+    @objc("firstElementChild") fn first(node: View) -> View
+    @objc("removeChild:") fn detach(node: View, child: View) -> View
+    @objc("parentNode") fn parent(node: View) -> Option<View>
+    @objc_class("NSWorkspace") fn workspace() -> View
+    @objc("sharedWorkspace") fn shared(cls: View) -> View
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduced(ws: View) -> bool
+    fn sine(value: f64) -> f64 = "sin"
+}
+
+priv fn layer(doc: View, parent: View, kind: std.ffi.CStr) -> View needs { Dom, Kit } {
+    let node = Dom.create(doc,caption(c"div"))
+    attr(node,c"class",caption(kind))
+    let _ = Dom.append(parent,node)
+    node
+}
+priv fn imprint(page: View, parent: View) -> View needs { Kit, Dom, CurlView } {
+    let copy = CurlView.clone(page,true)
+    Dom.remove(copy,caption(c"id"))
+    Dom.remove(CurlView.first(copy),caption(c"id"))
+    let _ = Dom.append(parent,copy)
+    copy
+}
+priv fn clear_sheet(owner: View) needs { Kit, App, CurlView } {
+    let timer = member(owner,c"foldTimer")
+    if timer.raw != 0 { App.invalidate(timer); assign(owner,c"foldTimer",0) }
+    let stage = member(owner,c"stage")
+    if stage.raw != 0 {
+        if CurlView.parent(stage) is .Some(parent) { let _ = CurlView.detach(parent,stage) }
+        assign(owner,c"stage",0)
+        assign(owner,c"front",0)
+        assign(owner,c"reverse",0)
+        assign(owner,c"incoming",0)
+        assign(owner,c"shade",0)
+        assign(owner,c"bend",0)
+        assign(owner,c"ink",0)
+    }
+    set_count(owner,c"foldDirection",0)
+}
+
+priv fn draw_sheet(owner: View, fraction: f64) needs { App, Kit, Dom, CurlView } {
+    let stage = member(owner,c"stage")
+    if stage.raw == 0 { return }
+    let p = std.num.clamp(fraction,0.0,1.0)
+    let spread = counter(owner,c"columns") == 2
+    let lift = CurlView.sine(3.141592653589793*p)
+    let f = pages.fold_frame(Dom.width(stage).to_f64(),Dom.height(stage).to_f64(),p,lift,counter(owner,c"foldDirection").to_i32(),if spread { 1 } else { 0 })
+    let front = Kit.join(caption(c"polygon("),units(f.origin,c"px 0"))
+    let reverse = Kit.join(caption(c"polygon("),units(f.top,c"px 0"))
+    for i in 0u64..13 {
+        let y = units(f.points[i*3+2],c"px")
+        front = Kit.join(Kit.join(front,caption(c",")),Kit.join(units(f.points[i*3],c"px "),y))
+        reverse = Kit.join(Kit.join(reverse,caption(c",")),Kit.join(units(f.points[i*3+1],c"px "),y))
+    }
+    css(member(owner,c"front"),c"clip-path",Kit.join(Kit.join(front,caption(c",")),units(f.origin,c"px 100%)")))
+    css(member(owner,c"reverse"),c"clip-path",Kit.join(Kit.join(reverse,caption(c",")),units(f.bottom,c"px 100%)")))
+    let transform = Kit.join(caption(c"translateX("),units(f.translation,c"px)"))
+    css(member(owner,c"ink"),c"transform",if spread { transform } else { Kit.join(transform,caption(c" scaleX(-1)")) })
+    css(stage,c"--a",units(f.angle,c"deg"))
+    css(stage,c"--x",units(f.fold,c"px"))
+    css(stage,c"--w",units(f.band,c"px"))
+    css(stage,c"--s",units(f.shadow,c"px"))
+    css(stage,c"--lift",units(lift,c""))
+    assign(owner,c"foldPercent",App.real(Kit.number(),p).raw)
+}
+
+@export("leaf_fold_tick")
+pub fn fold_tick(raw: u64, action: u64, timer: u64) {
+    provide { Kit, App, Dom, CurlView, Messages } {
+        let owner = View { raw }
+        if state(owner,c"foldTimer") != timer { return }
+        let elapsed = App.nanos(8).to_f64()/1000000.0 - Messages.double(member(owner,c"foldBegan"))
+        let t = elapsed/Messages.double(member(owner,c"foldDuration"))
+        if t >= 1.0 { clear_sheet(owner); return }
+        let start = Messages.double(member(owner,c"foldStart"))
+        let goal = counter(owner,c"foldGoal")
+        draw_sheet(owner,if goal == 2 { pages.ease(t) } else { pages.settle(start,goal.to_f64()-start,t) })
+    }
+}
+priv fn animate_sheet(owner: View, goal: i64, velocity: f64) needs { Kit, App, CurlView, Messages } {
+    if state(owner,c"stage") == 0 { return }
+    let from = Messages.double(member(owner,c"foldPercent"))
+    let delta = goal.to_f64()-from
+    if delta > -0.003 && delta < 0.003 { clear_sheet(owner); return }
+    set_count(owner,c"foldGoal",goal)
+    assign(owner,c"foldStart",App.real(Kit.number(),from).raw)
+    assign(owner,c"foldDuration",App.real(Kit.number(),if goal == 2 { 435.0 } else { pages.duration(delta,velocity) }).raw)
+    mark_time(owner,c"foldBegan")
+    assign(owner,c"foldTimer",App.timer(App.timer_class(),1.0/120.0,owner,Kit.selector(c"foldTick:"),0,true).raw)
+}
+priv fn begin_sheet(owner: View, direction: i64, dest: i64) needs { Kit, App, Shelf, Dom, Messages, Views, CurlView } {
+    clear_sheet(owner)
+    set_count(owner,c"foldDirection",direction)
+    let curl = lookup_field(member(owner,c"prefs"),c"curl")
+    if (curl.raw != 0 && numeric(curl) == 0) || CurlView.reduced(CurlView.shared(CurlView.workspace())) { return }
+    let doc = member(owner,c"document")
+    let page = el(doc,c"page")
+    let stage = layer(doc,el(doc,c"reader"),c"turnStage")
+    attr(stage,c"aria-hidden",caption(c"true"))
+    attr(stage,c"inert",caption(c""))
+    let under = layer(doc,stage,c"under")
+    let incoming = imprint(page,under)
+    let copy = CurlView.first(incoming)
+    let shade = layer(doc,stage,c"foldShadow")
+    let front = layer(doc,stage,c"leafFront")
+    let old = imprint(page,front)
+    let reverse = layer(doc,stage,c"leafReverse")
+    let spread = counter(owner,c"columns") == 2
+    let boundary = dest < 0 || dest >= counter(owner,c"pageCount")
+    if boundary { Dom.text(copy,caption(c"")) }
+    else { translate(copy,-dest.to_f64()*Messages.double(member(owner,c"stride"))) }
+    let ink = imprint(if spread { incoming } else { old },reverse)
+    if !spread { css(ink,c"opacity",caption(c".09")) }
+    assign(owner,c"stage",stage.raw)
+    assign(owner,c"incoming",incoming.raw)
+    assign(owner,c"shade",shade.raw)
+    assign(owner,c"front",front.raw)
+    assign(owner,c"reverse",reverse.raw)
+    assign(owner,c"ink",ink.raw)
+    assign(owner,c"bend",layer(doc,reverse,c"leafBend").raw)
+    draw_sheet(owner,0.0)
+    if boundary {
+        let serial = counter(owner,c"previewSerial")+1
+        set_count(owner,c"previewSerial",serial)
+        post_event(owner,c"preview",counter(owner,c"chapterIndex")+direction,Kit.integer(Kit.number(),serial))
+    }
+}
+priv fn turn_input(owner: View, data: View, drag: bool) needs { Kit, App, Dom, Views, Shelf, Messages, CurlView } {
+    if App.hidden(member(owner,c"web")) { return }
+    if drag && state(owner,c"popup") != 0 { return }
+    if !drag { popup_close(owner) }
+    let dir = if drag { numeric(Kit.at(data,1)) } else { numeric(data) }
+    if state(owner,c"pdf") != 0 {
+        if !drag { post_event(owner,c"pdfpage",counter(owner,c"chapterIndex")+dir,View { raw: 0 }) }
+        return
+    }
+    let pos = counter(owner,c"position")
+    let columns = counter(owner,c"columns")
+    let current = counter(owner,c"chapterIndex")
+    let phase = if drag { Kit.at(data,0) } else { caption(c"turn") }
+    if !drag || named(phase,c"start") {
+        clear_sheet(owner)
+        set_count(owner,c"dragging",if drag { 1 } else { 0 })
+    }
+    if drag && counter(owner,c"dragging") == 0 { return }
+    let end = named(phase,c"end")
+    if end || named(phase,c"cancel") { set_count(owner,c"dragging",0) }
+    if named(phase,c"cancel") { animate_sheet(owner,0,0.0); return }
+    let plan = pages.turn_plan(pos.to_f64(),columns.to_f64(),counter(owner,c"pageCount").to_f64(),current.to_f64(),counter(owner,c"chapterCount").to_f64(),dir.to_i32(),if !drag { 2 } else if end { 1 } else { 0 },if drag { numeric(Kit.at(data,4)).to_i32() } else { 1 })
+    if plan == 0 {
+        clear_sheet(owner)
+        if !drag { show_notice(owner,if dir > 0 { caption(c"End of book") } else { caption(c"Beginning of book") }) }
+        return
+    }
+    let dest = pos+dir*columns
+    if counter(owner,c"foldDirection") != dir { begin_sheet(owner,dir,dest) }
+    if drag {
+        draw_sheet(owner,Messages.double(Kit.at(data,2)))
+        if !end { return }
+    }
+    let speed = if drag { Messages.double(Kit.at(data,3)) } else { 0.0 }
+    if plan == 2 || plan == -2 { animate_sheet(owner,0,speed); return }
+    if plan == 4 || plan == -4 {
+        let target = Kit.map(Kit.dictionary())
+        put_field(target,c"i",Kit.integer(Kit.number(),current+dir))
+        put_field(target,c"end",Messages.boolean(Kit.number(),dir<0))
+        assign(owner,c"destination",target.raw)
+        post_event(owner,c"jump",current+dir,View { raw: 0 })
+    } else { render_page(owner,dest.to_f64()) }
+    animate_sheet(owner,if drag { 1 } else { 2 },speed)
+}

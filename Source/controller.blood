@@ -1,0 +1,278 @@
+namespace reader
+
+// Shelf controller. Model records stay independent of reusable AppKit views.
+// All state access and view mutations in this file run on the main thread.
+priv extern service Shelf {
+    @objc("leafDefaults") fn defaults(owner: View) -> View
+    @objc("dictionaryForKey:") fn dictionary(defaults: View, key: View) -> Option<View>
+    @objc("mutableCopy") fn copy(obj: View) -> View
+    @objc("setStringValue:") fn set_text(field: View, text: View)
+    @objc("stringValue") fn text(field: View) -> View
+    @objc("stringByAppendingString:") fn concat(text: View, suffix: View) -> View
+    @objc("setHidden:") fn hide(field: View, value: bool)
+    @objc("setReleasedWhenClosed:") fn disposable(window: View, value: bool)
+    @objc("setDelegate:") fn delegate(obj: View, owner: View)
+    @objc("scrollPoint:") fn scroll(grid: View, move location: Extent)
+    @objc_class("NSSearchField") fn search() -> View
+    @objc("setPlaceholderString:") fn placeholder(field: View, text: View)
+    @objc("makeFirstResponder:") fn focus(window: View, field: View) -> bool
+    @objc("setPostsBoundsChangedNotifications:") fn observe(clip: View, value: bool)
+    @objc_class("NSNotificationCenter") fn notifications() -> View
+    @objc("defaultCenter") fn center(cls: View) -> View
+    @objc("addObserver:selector:name:object:") fn subscribe(center: View, owner: View, action: u64, name: View, clip: View)
+    @objc("predict:") fn predict(owner: View, path: View)
+    @objc("warmReader") fn warm(owner: View)
+    @objc("tag") fn tag(button: View) -> i64
+    @objc("pick") fn pick(owner: View)
+    @objc("pickFolder") fn folder(owner: View)
+    @objc("scan") fn scan(owner: View)
+    @objc("newCollection") fn collection(owner: View)
+    fn construct(parent: u64, owner: u64, w: f64, h: f64) -> ShelfViews = "leaf_shelf"
+    fn rows(out: u64, libraries: u64, collections: u64) = "leaf_sidebar_rows"
+    fn sidebar(rail: u64, owner: u64, rows: u64, scope: u64, title: u64) = "leaf_sidebar"
+    fn tiles(owner: u64, scroll: u64, grid: u64, catalog: u64, old: u64, next: u64, scoped: i64, captions: i64) = "leaf_tiles"
+    fn filter(paths: u64, records: u64, base: u64, tag: u64, query: u64, section: i64, order: i64, output: u64) = "leaf_catalog"
+}
+
+priv fn member(owner: View, key: std.ffi.CStr) -> View needs { App, Kit } {
+    View { raw: state(owner,key) }
+}
+priv fn lookup_field(obj: View, key: std.ffi.CStr) -> View needs { Kit } {
+    if obj.raw != 0 {
+        if Kit.get(obj,caption(key)) is .Some(value) { return value }
+    }
+    View { raw: 0 }
+}
+priv fn same_value(a: View, b: View) -> bool needs { Kit } {
+    a.raw == b.raw || (a.raw != 0 && b.raw != 0 && Kit.equal(a,b))
+}
+priv fn numeric(value: View) -> i64 needs { Kit } {
+    if value.raw == 0 { 0 } else { Kit.value(value) }
+}
+priv fn preferences(owner: View) -> View needs { Kit, Shelf } {
+    if Shelf.dictionary(Shelf.defaults(owner),caption(c"settings")) is .Some(settings) { settings }
+    else { Kit.map(Kit.dictionary()) }
+}
+priv fn change_preference(owner: View, key: View, value: View) needs { Kit, Shelf } {
+    let prefs = Shelf.copy(preferences(owner))
+    if value.raw == 0 { Kit.remove(prefs,key) } else { Kit.put(prefs,value,key) }
+    Kit.put(Shelf.defaults(owner),prefs,caption(c"settings"))
+    Kit.release(prefs)
+}
+@export("leaf_save_records")
+pub fn save_records(raw: u64, action: u64) {
+    provide { Kit, Shelf, App } {
+        let owner = View { raw }
+        if state(owner,c"probeBook") != 0 { return }
+        Kit.put(Shelf.defaults(owner),member(owner,c"records"),caption(c"records"))
+    }
+}
+@export("leaf_set_pref")
+pub fn set_preference(raw: u64, action: u64, key: u64, value: u64) {
+    provide { Kit, Shelf } {
+        change_preference(View { raw },View { raw: key },View { raw: value })
+    }
+}
+
+priv fn reconcile_sidebar(owner: View, prefs: View, scope: View) needs { App, Kit, Shelf } {
+    let items = Kit.list(Kit.array())
+    Shelf.rows(items.raw,state(owner,c"libraries"),lookup_field(prefs,c"collections").raw)
+    let title = member(owner,c"heading")
+    if same_value(items,member(owner,c"rows")) && same_value(scope,member(owner,c"lastSource")) &&
+        same_value(title,member(owner,c"lastHeading")) { return }
+    assign(owner,c"rows",items.raw)
+    assign(owner,c"lastSource",scope.raw)
+    assign(owner,c"lastHeading",title.raw)
+    Shelf.sidebar(state(owner,c"rail"),owner.raw,items.raw,scope.raw,title.raw)
+}
+
+priv fn refresh_tiles(owner: View) needs { App, Kit, Shelf } {
+    let entries = state(owner,c"catalog")
+    if entries == 0 || counter(owner,c"layingOut") != 0 { return }
+    set_count(owner,c"layingOut",1)
+    let next = Kit.list(Kit.array())
+    let scoped = if Kit.length(Shelf.text(member(owner,c"scopeLabel"))) > 0 { 1i64 } else { 0i64 }
+    Shelf.tiles(owner.raw,state(owner,c"scroll"),state(owner,c"grid"),entries,state(owner,c"tiles"),
+                next.raw,scoped,counter(owner,c"captions"))
+    assign(owner,c"tiles",next.raw)
+    set_count(owner,c"layingOut",0)
+}
+
+priv fn library_status(owner: View, scope: View, title: View, count: i64) -> View needs { App, Kit, Shelf } {
+    if title.raw == 0 { return caption(c"") }
+    let states = member(owner,c"folderStates")
+    let label = caption(c"Scanning…")
+    if Kit.get(states,scope) is .Some(status) {
+        label = if numeric(lookup_field(status,c"partial")) != 0 { caption(c"Check folder access") }
+            else { Shelf.concat(Shelf.text(Kit.integer(Kit.number(),count)),caption(c" books")) }
+    }
+    Shelf.concat(Shelf.concat(title,caption(c"  ·  ")),label)
+}
+
+priv fn present_shelf(owner: View) needs { App, Kit, Shelf } {
+    if state(owner,c"grid") == 0 { return }
+    let prefs = preferences(owner)
+    let scope = lookup_field(prefs,c"library")
+    if scope.raw == 0 { scope = caption(c"") }
+    reconcile_sidebar(owner,prefs,scope)
+    let libraries = member(owner,c"libraries")
+    let title = View { raw: 0 }
+    let base = View { raw: 0 }
+    for i in 0i64..Kit.count(libraries) {
+        let row = Kit.at(libraries,i)
+        if same_value(lookup_field(row,c"id"),scope) {
+            title = lookup_field(row,c"name")
+            let path = lookup_field(row,c"path")
+            if path.raw != 0 { base = Shelf.concat(path,caption(c"/")) }
+            break
+        }
+    }
+    let field = member(owner,c"query")
+    let text = 0u64
+    if field.raw != 0 {
+        let term = Shelf.text(field)
+        if Kit.length(term) > 0 { text = term.raw }
+    }
+    let labels = numeric(lookup_field(prefs,c"labels")) != 0 || (field.raw != 0 && !App.hidden(field))
+    set_count(owner,c"captions",if labels { 1 } else { 0 })
+    let entries = Kit.list(Kit.array())
+    Shelf.filter(state(owner,c"paths"),state(owner,c"records"),base.raw,state(owner,c"filter"),text,
+                 counter(owner,c"section"),numeric(lookup_field(prefs,c"sort")),entries.raw)
+    assign(owner,c"catalog",entries.raw)
+    let count = Kit.count(entries)
+    Shelf.set_text(member(owner,c"titleLabel"),member(owner,c"heading"))
+    Shelf.set_text(member(owner,c"scopeLabel"),library_status(owner,scope,title,count))
+    Shelf.hide(member(owner,c"emptyLabel"),count > 0)
+    refresh_tiles(owner)
+}
+
+priv fn select_section(owner: View, title: View, section: i64, tag: u64) needs { App, Kit, Shelf } {
+    let grid = member(owner,c"grid")
+    let search = Kit.equal(title,caption(c"Search"))
+    let query = member(owner,c"query")
+    if query.raw == 0 && search {
+        query = Kit.create(Kit.alloc(Shelf.search()),Frame { x: 194.0, y: 56.0, w: 255.0, h: 28.0 })
+        Shelf.placeholder(query,caption(c"Title or author"))
+        Shelf.delegate(query,owner)
+        Kit.attach(grid,query)
+        assign(owner,c"query",query.raw)
+        Kit.release(query)
+    }
+    assign(owner,c"heading",title.raw)
+    set_count(owner,c"section",section)
+    assign(owner,c"filter",tag)
+    if query.raw != 0 {
+        Shelf.set_text(query,caption(c""))
+        Shelf.hide(query,!search)
+    }
+    Shelf.scroll(grid,Extent { w: 0.0,h: 0.0 })
+    present_shelf(owner)
+    if search { let _ = Shelf.focus(window_of(owner),query) }
+}
+
+priv fn choose_library(owner: View, ident: View) needs { App, Kit, Shelf } {
+    change_preference(owner,caption(c"library"),ident)
+    select_section(owner,caption(c"All"),0,0)
+}
+
+@export("leaf_choose")
+pub fn choose_section(raw: u64, action: u64, title: u64, section: i64, tag: u64) {
+    provide { App, Kit, Shelf } {
+        select_section(View { raw },View { raw: title },section,tag)
+    }
+}
+
+@export("leaf_select_library")
+pub fn select_library(raw: u64, action: u64, identifier: u64) {
+    provide { App, Kit, Shelf } { choose_library(View { raw },View { raw: identifier }) }
+}
+
+@export("leaf_show")
+pub fn show_library(raw: u64, action: u64) {
+    provide { App, Kit, Shelf } { present_shelf(View { raw }) }
+}
+
+@export("leaf_relayout")
+pub fn relayout(raw: u64, action: u64, note: u64) {
+    provide { App, Kit, Shelf, Views } {
+        let owner = View { raw }
+        if action == Kit.selector(c"windowDidResize:") && state(owner,c"document") != 0 && state(owner,c"web") != 0 && !App.hidden(member(owner,c"web")) {
+            delay_action(owner,c"readerResize",0.09)
+        }
+        if action == Kit.selector(c"controlTextDidChange:") {
+            Shelf.scroll(member(owner,c"grid"),Extent { w: 0.0,h: 0.0 })
+            present_shelf(owner)
+        } else if state(owner,c"scroll") != 0 { refresh_tiles(owner) }
+    }
+}
+
+@export("leaf_book_action")
+pub fn book_action(raw: u64, action: u64, sender: u64) {
+    provide { App, Kit, Shelf } {
+        let owner = View { raw }
+        let .Some(book) = Kit.book(View { raw: sender }) else { return }
+        let path = lookup_field(book,c"path")
+        if path.raw == 0 { return }
+        if action == Kit.selector(c"anticipate:") {
+            if state(owner,c"web") == 0 { Shelf.warm(owner) }
+            Shelf.predict(owner,path)
+        } else { App.open(owner,path) }
+    }
+}
+
+@export("leaf_side_click")
+pub fn click_side(raw: u64, action: u64, sender: u64) {
+    provide { App, Kit, Shelf } {
+        let owner = View { raw }
+        let list = member(owner,c"rows")
+        let index = Shelf.tag(View { raw: sender })
+        if index < 0 || index >= Kit.count(list) { return }
+        let row = Kit.at(list,index)
+        let section = Kit.value(Kit.at(row,2))
+        let tag = if Kit.count(row) > 3 { Kit.at(row,3) } else { View { raw: 0 } }
+        if section == -1 { Shelf.pick(owner) }
+        else if section == -2 { Shelf.folder(owner) }
+        else if section == -3 { Shelf.scan(owner) }
+        else if section == -4 { choose_library(owner,tag) }
+        else if section == -5 { Shelf.collection(owner) }
+        else { select_section(owner,Kit.at(row,0),section,tag.raw) }
+    }
+}
+
+@export("leaf_setup_shelf")
+pub fn setup_shelf(raw: u64, notification: u64) {
+    provide { App, Kit, Shelf } {
+        let owner = View { raw }
+        assign(owner,c"heading",caption(c"All").raw)
+        let window = window_of(owner)
+        let content = App.content(window)
+        let size = Kit.bounds(content)
+        let views = Shelf.construct(content.raw,raw,size.w,size.h)
+        assign(owner,c"shelf",views.shelf)
+        assign(owner,c"rail",views.rail)
+        assign(owner,c"scroll",views.scroll)
+        assign(owner,c"grid",views.grid)
+        assign(owner,c"titleLabel",views.title)
+        assign(owner,c"scopeLabel",views.scope)
+        assign(owner,c"emptyLabel",views.empty)
+        let clip = Kit.clip(View { raw: views.scroll })
+        Shelf.observe(clip,true)
+        Shelf.subscribe(Shelf.center(Shelf.notifications()),owner,Kit.selector(c"scrolled:"),View { raw: notification },clip)
+        Shelf.delegate(window,owner)
+        Shelf.disposable(window,false)
+    }
+}
+
+priv fn controller(cls: View) needs { Kit, Views } {
+    bind_view(cls,c"save",Views.leaf_save_records().raw(),c"v@:")
+    bind_view(cls,c"setPref:value:",Views.leaf_set_pref().raw(),c"v@:@@")
+    bind_view(cls,c"choose:number:filter:",Views.leaf_choose().raw(),c"v@:@q@")
+    bind_view(cls,c"selectLibrary:",Views.leaf_select_library().raw(),c"v@:@")
+    bind_view(cls,c"show",Views.leaf_show().raw(),c"v@:")
+    bind_view(cls,c"scrolled:",Views.leaf_relayout().raw(),c"v@:@")
+    bind_view(cls,c"windowDidResize:",Views.leaf_relayout().raw(),c"v@:@")
+    bind_view(cls,c"controlTextDidChange:",Views.leaf_relayout().raw(),c"v@:@")
+    bind_view(cls,c"openTile:",Views.leaf_book_action().raw(),c"v@:@")
+    bind_view(cls,c"anticipate:",Views.leaf_book_action().raw(),c"v@:@")
+    bind_view(cls,c"sideClick:",Views.leaf_side_click().raw(),c"v@:@")
+}

@@ -1,0 +1,74 @@
+namespace reader
+
+priv extern service Web {
+    fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn lookup(name: std.ffi.CStr) -> Option<View> = "objc_getClass"
+    @objc("initWithIdentifier:") fn settings(obj: View, name: u64) -> View
+    @objc("setPrivateBrowsingEnabled:") fn ephemeral(config: View, flag: bool)
+    @objc("setJavaScriptEnabled:") fn script(obj: View, flag: bool)
+    @objc("setJavaEnabled:") fn java(obj: View, flag: bool)
+    @objc("setPlugInsEnabled:") fn plugins(obj: View, flag: bool)
+    @objc("frameLoadDelegate") fn owner(view: View) -> Option<View>
+    @objc("setPreferences:") fn configure(web: View, settings: View)
+    @objc("initWithFrame:frameName:groupName:") fn init_view(obj: View, move frame: Frame, name: u64, group: u64) -> View
+    @objc("setFrameLoadDelegate:") fn delegate(view: View, value: u64)
+    @objc("setAutoresizingMask:") fn resize(view: View, mask: u64)
+    @objc("addSubview:") fn attach(parent: View, view: View)
+    @objc("mainFrame") fn frame(view: View) -> View
+    @objc("loadHTMLString:baseURL:") fn load_html(frame: View, html: View, base: u64)
+    @objc("close") fn close(view: View)
+}
+
+@export("leaf_web_load")
+pub fn web_load() -> i64 {
+    provide { Web } {
+        if Web.load(c"/System/Library/Frameworks/WebKit.framework/WebKit", 5) == 0 { 0 } else { 1 }
+    }
+}
+
+@export("leaf_web_create")
+pub fn web_create(owner: u64, parent: u64, width: f64, height: f64, html: u64) -> u64 {
+    provide { Web, Kit, Shelf } {
+        let .Some(cls) = Web.lookup(c"WebView") else { return 0 }
+        let .Some(prefs) = Web.lookup(c"WebPreferences") else { return 0 }
+        let config = Web.settings(Kit.alloc(prefs),0)
+        defer Kit.release(config)
+        Web.ephemeral(config,true)
+        Web.script(config,false)
+        Web.java(config,false)
+        Web.plugins(config,false)
+        let frame = Frame { x: 0.0, y: 0.0, w: width, h: height }
+        let v = Web.init_view(Kit.alloc(cls),move frame,0,0)
+        Web.configure(v,config)
+        Web.delegate(v,owner)
+        Web.resize(v,18)
+        Shelf.hide(v,true)
+        Web.attach(View { raw: parent },v)
+        Web.load_html(Web.frame(v),View { raw: html },0)
+        v.raw
+    }
+}
+
+@export("leaf_web_close")
+pub fn web_close(raw: u64) {
+    provide { Web, Kit, Dom, Controls, App, CurlView, Views } {
+        let v = View { raw }
+        if Web.owner(v) is .Some(owner) {
+            let doc = member(owner,c"document")
+            if doc.raw != 0 {
+                Controls.unlisten(doc,caption(c"click"),owner,true)
+                Controls.unlisten(doc,caption(c"mousemove"),owner,true)
+                Controls.unlisten(doc,caption(c"keydown"),owner,true)
+                Controls.unlisten(doc,caption(c"input"),owner,true)
+            }
+            clear_sheet(owner)
+            Views.cancel(Kit.lookup(c"NSObject"),owner,Kit.selector(c"readerIdle"),0)
+            Views.cancel(Kit.lookup(c"NSObject"),owner,Kit.selector(c"readerResize"),0)
+            Views.cancel(Kit.lookup(c"NSObject"),owner,Kit.selector(c"readerToast"),0)
+            Views.cancel(Kit.lookup(c"NSObject"),owner,Kit.selector(c"readerSearch"),0)
+        }
+        Web.delegate(v,0)
+        Web.close(v)
+        Kit.detach(v)
+    }
+}

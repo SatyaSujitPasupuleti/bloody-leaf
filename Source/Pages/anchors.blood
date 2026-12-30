@@ -1,0 +1,27 @@
+namespace pages
+
+// DOM ranges and the native search service use UTF-16 code units. Equal
+// offsets pick the last node, matching a caret at a text-node boundary.
+pub fn text_node(offsets: [u32], character: u32) -> i32 {
+    if offsets.len() == 0 { return -1 }
+    let low = 0u64
+    let high = offsets.len() - 1
+    while low < high {
+        let mid = low + (high - low + 1) / 2
+        if offsets[mid] <= character { low = mid } else { high = mid - 1 }
+    }
+    low.to_i32()
+}
+
+pub fn anchor_percent(position: f64, total: f64) -> f64 {
+    if total > 1.0 { 100.0 * position / total } else { 0.0 }
+}
+
+test "UTF-16 boundaries for search and bookmarks" {
+    let offsets = [0u32, 2u32, 9u32, 9u32, 22u32]
+    assert text_node(offsets, 0) == 0 && text_node(offsets, 1) == 0
+    assert text_node(offsets, 2) == 1 && text_node(offsets, 9) == 3
+    assert text_node(offsets, 23) == 4
+    assert anchor_percent(0.0, 1.0) == 0.0
+    assert anchor_percent(3.0, 4.0) == 75.0
+}

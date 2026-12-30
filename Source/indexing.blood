@@ -1,0 +1,269 @@
+namespace reader
+
+// Indexing runs off the main thread. Only lightweight metadata and the JPEG
+// cache name cross back to the shelf. No reader or DOM is required.
+priv extern service Indexer {
+    @objc("containsString:") fn includes(path: View, component: View) -> bool
+    @objc("fileExistsAtPath:") fn exists(manager: View, path: View) -> bool
+    @objc("UTF8String") fn utf8(text: View) -> std.ffi.CStr
+    @objc("removeAllObjects") fn clear(collection: View)
+    @objc("URLByResolvingSymlinksInPath") fn resolve(url: View) -> View
+    @objc("path") fn path(url: View) -> Option<View>
+    @objc("librarySources") fn sources(owner: View) -> View
+    fn home() -> View = "NSHomeDirectory"
+    fn connect(rows: u64, path: u64, store: u64) -> i64 = "leaf_connect"
+    fn discover(fm: u64, root: u64, sources: u64, defaults: u64, output: u64) = "leaf_discover"
+    fn scan(folder: u64, results: u64) -> i64 = "leaf_scan_folder"
+}
+
+// Preserve the edition identifier used by existing records. This is only
+// a duplicate-display hint. It is never used to remove a book.
+priv fn edition_step(key: u64, name: [u8], size: u64) -> u64 {
+    let hash = key
+    for i in 0u64..name.len() {
+        hash = (hash ^ name[i].to_u64()).wrapping_mul(1099511628211u64)
+    }
+    (hash ^ size).wrapping_mul(1099511628211u64)
+}
+
+priv fn hex_name(value: u64) -> View needs { Xml, ArchiveSink } {
+    let digits = b"0123456789abcdef"
+    let text: [u8; 16] = [0u8; 16]
+    let first = 16u64
+    let n = value
+    while first > 0 {
+        first -= 1
+        text[first] = digits[n & 15]
+        n = n >> 4
+        if n == 0 { break }
+    }
+    let data = ArchiveSink.copy(ArchiveSink.data(),text[first..16],16-first)
+    let .Some(name) = Xml.decode_text(Xml.alloc(Xml.string()),data,4) else { return View { raw: 0 } }
+    View { raw: Xml.auto(name).raw }
+}
+
+priv fn edition(pages: View) -> View needs { Kit, Covers, Indexer, Xml, ArchiveSink } {
+    let key = 14695981039346656037u64
+    for i in 0i64..Kit.count(pages) {
+        let file = Kit.at(pages,i)
+        let name = Indexer.utf8(Covers.last(file)).to_str() ?? ""
+        key = edition_step(key,name,file_size(Node { raw: file.raw }))
+    }
+    hex_name(key)
+}
+
+priv fn remote_book(path: View) -> bool needs { Kit, Books, Views, Indexer } {
+    if !Indexer.includes(path,caption(c"/Mobile Documents/")) { return false }
+    let key = constant(c"NSURLUbiquitousItemDownloadingStatusKey")
+    let keys = Kit.list(Kit.array())
+    if key.raw == 0 { return false }
+    Kit.append(keys,key)
+    let .Some(props) = Books.attrs_for(Books.url(Books.urls(),path),keys,0) else { return false }
+    let .Some(status) = Kit.get(props,key) else { return false }
+    same_value(status,constant(c"NSURLUbiquitousItemDownloadingStatusNotDownloaded"))
+}
+
+priv fn up_to_date(record: View, modified: View) -> bool needs { App, Kit, Books, Views, Indexer, Messages } {
+    let saved = lookup_field(record,c"modified")
+    if saved.raw == 0 { return false }
+    if Messages.instance(saved,Books.dates()) {
+        saved = App.real(Kit.number(),Books.time(saved))
+        put_field(record,c"modified",saved)
+    }
+    if modified.raw == 0 || numeric(lookup_field(record,c"artVersion")) != 5 { return false }
+    if (Books.time(modified)-Messages.double(saved)).abs() >= 0.001 { return false }
+    let art = lookup_field(record,c"coverFile")
+    art.raw == 0 || Indexer.exists(file_manager(),Kit.component(View { raw: Views.covers() },art))
+}
+
+priv fn index_path(owner: View, path: View) needs { App, Kit, Books, Shelf, Views, Covers, Messages, Indexer } {
+    let known = member(owner,c"known")
+    if Books.contains(known,path) { return }
+    let ext = Books.lower(Books.ext(path))
+    let pdf = named(ext,c"pdf")
+    if !pdf && !named(ext,c"epub") { return }
+    Kit.append(known,path)
+    Kit.append(member(owner,c"paths"),path)
+    let old = record_for(owner,c"records",path)
+    let record = if old.raw == 0 { Kit.map(Kit.dictionary()) } else { Shelf.copy(old) }
+    Kit.put(member(owner,c"records"),record,path)
+    if old.raw != 0 { Kit.release(record) }
+    if lookup_field(record,c"title").raw == 0 { put_field(record,c"title",Covers.stem(Covers.last(path))) }
+    let remote = remote_book(path)
+    put_field(record,c"remote",Messages.boolean(Kit.number(),remote))
+    if remote || pdf { return }
+    let modified = timestamp(path)
+    let indexing = member(owner,c"indexing")
+    if up_to_date(record,modified) || Books.contains(indexing,path) { return }
+    Kit.append(indexing,path)
+    let job = Kit.map(Kit.dictionary())
+    put_field(job,c"path",path)
+    let time = if modified.raw == 0 { 0.0 } else { Books.time(modified) }
+    put_field(job,c"modified",App.real(Kit.number(),time))
+    enqueue(owner,c"leafIndexQueue",c"indexBook:",job,17)
+}
+
+@export("leaf_index_book")
+pub fn index_book(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Shelf, Views, Covers, Messages, Indexer, Xml, Stream, ArchiveSink } {
+        let job = View { raw: data }
+        let path = lookup_field(job,c"path")
+        let archive = Books.expand(path.raw,0)
+        let info = Kit.map(Kit.dictionary())
+        Books.manifest(archive.root,0,info.raw)
+        put_field(job,c"title",lookup_field(info,c"title"))
+        put_field(job,c"author",lookup_field(info,c"author"))
+        put_field(job,c"coverFile",make_cover(lookup_field(info,c"cover")))
+        let pages = lookup_field(info,c"pages")
+        if item_count(pages) > 0 { put_field(job,c"edition",edition(pages)) }
+        if archive.temporary != 0 && archive.root != 0 {
+            let _ = Stream.remove(Xml.manager(Xml.files()),Node { raw: archive.root },0)
+        }
+        Messages.deliver(View { raw },Kit.selector(c"indexReady:"),job,false)
+    }
+}
+
+priv fn replace_field(record: View, source: View, key: std.ffi.CStr) needs { Kit } {
+    let name = caption(key)
+    if Kit.get(source,name) is .Some(value) { Kit.put(record,value,name) }
+    else { Kit.remove(record,name) }
+}
+
+@export("leaf_index_ready")
+pub fn index_ready(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Shelf, Views } {
+        let owner = View { raw }
+        let info = View { raw: data }
+        let path = lookup_field(info,c"path")
+        Books.remove(member(owner,c"indexing"),path)
+        let record = record_for(owner,c"records",path)
+        if record.raw == 0 { return }
+        let title = lookup_field(info,c"title")
+        if title.raw != 0 && Kit.length(title) > 0 { put_field(record,c"title",title) }
+        replace_field(record,info,c"author")
+        replace_field(record,info,c"coverFile")
+        let hash = lookup_field(info,c"edition")
+        if hash.raw != 0 {
+            let author = lookup_field(record,c"author")
+            if author.raw == 0 { author = caption(c"(null)") }
+            let sep = caption(c"|")
+            let prefix = Shelf.concat(Shelf.concat(lookup_field(record,c"title"),sep),author)
+            put_field(record,c"fingerprint",Shelf.concat(Shelf.concat(prefix,sep),hash))
+            put_field(record,c"artVersion",Kit.integer(Kit.number(),5))
+            replace_field(record,info,c"modified")
+        }
+        if counter(owner,c"updateQueued") == 0 {
+            set_count(owner,c"updateQueued",1)
+            Views.schedule(owner,Kit.selector(c"updateShelf"),0,0.18)
+        }
+    }
+}
+@export("leaf_index_update")
+pub fn update_shelf(raw: u64, action: u64) {
+    provide { App, Kit, Shelf, Messages } {
+        let owner = View { raw }
+        set_count(owner,c"updateQueued",0)
+        Messages.save(owner)
+        present_shelf(owner)
+    }
+}
+
+priv fn save_paths(owner: View) needs { App, Kit, Books, Shelf } {
+    let key = caption(c"shelfPaths")
+    let defaults = Shelf.defaults(owner)
+    let paths = member(owner,c"paths")
+    if Books.list(defaults,key) is .Some(previous) {
+        if Kit.equal(previous,paths) { return }
+    }
+    Kit.put(defaults,paths,key)
+}
+
+@export("leaf_scan")
+pub fn scan(raw: u64, action: u64) {
+    provide { App, Kit, Books, Shelf, Views, Covers, Messages, Indexer } {
+        let owner = View { raw }
+        let ticket = counter(owner,c"generation")+1
+        set_count(owner,c"generation",ticket)
+        Indexer.clear(member(owner,c"paths"))
+        Indexer.clear(member(owner,c"known"))
+        let found = Kit.list(Kit.array())
+        let root = Kit.component(Indexer.home(),caption(c"Library/Mobile Documents"))
+        Indexer.discover(file_manager().raw,root.raw,Indexer.sources(owner).raw,Shelf.defaults(owner).raw,found.raw)
+        for i in 0i64..Kit.count(found) { index_path(owner,Kit.at(found,i)) }
+        let libraries = member(owner,c"libraries")
+        let count = Kit.count(libraries)
+        if count == 0 { save_paths(owner) }
+        Indexer.clear(member(owner,c"folderStates"))
+        if count == 0 || state(owner,c"catalog") == 0 { present_shelf(owner) }
+        for i in 0i64..count {
+            let row = Kit.at(libraries,i)
+            let job = Kit.map(Kit.dictionary())
+            put_field(job,c"generation",Kit.integer(Kit.number(),ticket))
+            put_field(job,c"path",lookup_field(row,c"path"))
+            put_field(job,c"id",lookup_field(row,c"id"))
+            enqueue(owner,c"leafFolderQueue",c"readFolder:",job,17)
+        }
+    }
+}
+
+@export("leaf_read_folder")
+pub fn read_folder(raw: u64, action: u64, data: u64) {
+    provide { Kit, Messages, Indexer } {
+        let job = View { raw: data }
+        let files = Kit.list(Kit.array())
+        let partial = Indexer.scan(lookup_field(job,c"path").raw,files.raw)
+        put_field(job,c"partial",Messages.boolean(Kit.number(),partial != 0))
+        put_field(job,c"files",files)
+        Messages.deliver(View { raw },Kit.selector(c"folderReady:"),job,false)
+    }
+}
+
+@export("leaf_folder_ready")
+pub fn folder_ready(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Shelf, Views, Covers, Messages, Indexer } {
+        let job = View { raw: data }
+        let owner = View { raw }
+        if numeric(lookup_field(job,c"generation")) != counter(owner,c"generation") { return }
+        let files = lookup_field(job,c"files")
+        for i in 0i64..Kit.count(files) { index_path(owner,Kit.at(files,i)) }
+        let status = Kit.map(Kit.dictionary())
+        let ident = lookup_field(job,c"id")
+        put_field(status,c"id",ident)
+        put_field(status,c"partial",lookup_field(job,c"partial"))
+        put_field(status,c"count",Kit.integer(Kit.number(),Kit.count(files)))
+        let states = member(owner,c"folderStates")
+        Kit.put(states,status,ident)
+        if Kit.count(states) == Kit.count(member(owner,c"libraries")) {
+            save_paths(owner)
+            present_shelf(owner)
+        }
+    }
+}
+
+@export("leaf_add_library")
+pub fn add_library(raw: u64, action: u64, url: u64) {
+    provide { App, Kit, Books, Shelf, Indexer } {
+        let owner = View { raw }
+        let .Some(folder) = Indexer.path(Indexer.resolve(View { raw: url })) else { return }
+        let libraries = member(owner,c"libraries")
+        let before = Kit.count(libraries)
+        let index = Indexer.connect(libraries.raw,folder.raw,Shelf.defaults(owner).raw)
+        if index < 0 { return }
+        if Kit.count(libraries) != before { Shelf.scan(owner) }
+        choose_library(owner,lookup_field(Kit.at(libraries,index),c"id"))
+    }
+}
+priv fn index_handlers(cls: View) needs { Kit, Views } {
+    bind_view(cls,c"scan",Views.leaf_scan().raw(),c"v@:")
+    bind_view(cls,c"addLibrary:",Views.leaf_add_library().raw(),c"v@:@")
+    bind_view(cls,c"readFolder:",Views.leaf_read_folder().raw(),c"v@:@")
+    bind_view(cls,c"folderReady:",Views.leaf_folder_ready().raw(),c"v@:@")
+    bind_view(cls,c"indexBook:",Views.leaf_index_book().raw(),c"v@:@")
+    bind_view(cls,c"indexReady:",Views.leaf_index_ready().raw(),c"v@:@")
+    bind_view(cls,c"updateShelf",Views.leaf_index_update().raw(),c"v@:")
+    bind_view(cls,c"sendLibraries",Views.leaf_show().raw(),c"v@:")
+}
+
+test "legacy edition identity uses filename bytes and uncompressed size" {
+    assert edition_step(14695981039346656037u64,b"Chapter.xhtml",1156) == 11091186672736053071u64
+}

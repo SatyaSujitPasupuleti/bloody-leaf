@@ -1,0 +1,233 @@
+namespace reader
+
+// Delegate state is accessed on the main thread. The returned references
+// are borrowed until the next mutation of the corresponding property.
+priv extern service App {
+    @objc("valueForKey:") fn value(owner: View, key: View) -> u64
+    fn model(owner: u64, key: u64) -> View = "objc_getAssociatedObject"
+    @objc("integerValue") fn number(obj: View) -> i64
+    @objc("numberWithDouble:") fn real(cls: View, value: f64) -> View
+    @objc("isHidden") fn hidden(obj: View) -> bool
+    @objc("isVisible") fn visible(obj: View) -> bool
+    @objc("isValid") fn valid(timer: View) -> bool
+    @objc("invalidate") fn invalidate(timer: View)
+    @objc_class("NSTimer") fn timer_class() -> View
+    @objc("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:") fn timer(cls: View, timeout: f64, owner: View, selector: u64, info: u64, repeat: bool) -> View
+    @objc("makeKeyAndOrderFront:") fn show(window: View, sender: u64)
+    @objc_class("NSApplication") fn application() -> View
+    @objc("sharedApplication") fn shared(cls: View) -> View
+    @objc("modalWindow") fn modal(app: View) -> u64
+    @objc("terminate:") fn quit(app: View, sender: u64)
+    @objc_class("NSEvent") fn event() -> View
+    @objc("removeMonitor:") fn remove(cls: View, monitor: View)
+    @objc("allValues") fn values(roots: View) -> View
+    @objc_class("NSBundle") fn bundle() -> View
+    @objc("mainBundle") fn main_bundle(cls: View) -> View
+    @objc("URLForResource:withExtension:") fn resource(bundle: View, name: View, ext: View) -> Option<View>
+    @objc("stringWithContentsOfURL:encoding:error:") fn read(cls: View, url: View, encoding: u64, error: u64) -> Option<View>
+    @objc("contentView") fn content(window: View) -> View
+    @objc("forgetCandidate") fn forget(owner: View)
+    @objc("send:data:") fn send(owner: View, name: View, data: View)
+    @objc("openBook:") fn open(owner: View, book: View)
+    fn nanos(clock: i32) -> u64 = "clock_gettime_nsec_np"
+    fn load() -> i64 = "leaf_web_load"
+    fn create(owner: u64, content: u64, width: f64, height: f64, html: u64) -> u64 = "leaf_web_create"
+    fn close(raw: u64) = "leaf_web_close"
+}
+
+priv fn state(owner: View, key: std.ffi.CStr) -> u64 needs { App, Kit } {
+    let model = App.model(owner.raw,Kit.selector(c"leafModel"))
+    if Kit.get(model,caption(key)) is .Some(obj) { obj.raw } else { 0 }
+}
+priv fn assign(owner: View, key: std.ffi.CStr, value: u64) needs { App, Kit } {
+    let model = App.model(owner.raw,Kit.selector(c"leafModel"))
+    let name = caption(key)
+    if value == 0 { Kit.remove(model,name) } else { Kit.put(model,View { raw: value },name) }
+}
+priv fn counter(owner: View, key: std.ffi.CStr) -> i64 needs { App, Kit } {
+    let value = state(owner,key)
+    if value == 0 { 0 } else { App.number(View { raw: value }) }
+}
+priv fn set_count(owner: View, key: std.ffi.CStr, value: i64) needs { App, Kit } {
+    assign(owner,key,Kit.integer(Kit.number(),value).raw)
+}
+priv fn mark_time(owner: View, key: std.ffi.CStr) needs { App, Kit } {
+    assign(owner,key,App.real(Kit.number(),App.nanos(8).to_f64() / 1000000.0).raw)
+}
+priv fn window_of(owner: View) -> View needs { App, Kit } {
+    View { raw: state(owner,c"window") }
+}
+priv fn closing(owner: View) -> bool needs { App, Kit } {
+    let timer = state(owner,c"idleTimer")
+    timer != 0 && App.valid(View { raw: timer })
+}
+priv fn cancel_idle(owner: View) needs { App, Kit } {
+    let timer = state(owner,c"idleTimer")
+    if timer != 0 {
+        App.invalidate(View { raw: timer })
+        assign(owner,c"idleTimer",0)
+    }
+}
+priv fn schedule_warm(owner: View) needs { Views, Kit } {
+    Views.schedule(owner,Kit.selector(c"warmReader"),0,0.18)
+}
+priv fn release_reader(owner: View) needs { App, Kit } {
+    let web = state(owner,c"web")
+    if web != 0 { App.close(web) }
+    assign(owner,c"document",0)
+    assign(owner,c"textMap",0)
+    assign(owner,c"queryInput",0)
+    assign(owner,c"actions",0)
+    assign(owner,c"popup",0)
+    assign(owner,c"web",0)
+    set_count(owner,c"frontendReady",0)
+}
+priv fn trim(owner: View) needs { App, Kit, Views, Covers } {
+    let parsing = state(owner,c"parsing")
+    let jobs = if parsing == 0 { 0i64 } else { Kit.count(View { raw: parsing }) }
+    let opened = if state(owner,c"active") == 0 { 0i64 } else { 1i64 }
+    let waiting = if state(owner,c"requested") == 0 { 0i64 } else { 1i64 }
+    if leafcore.can_trim(opened,waiting,jobs) == 0 { return }
+    Views.cancel(Kit.button(),owner,Kit.selector(c"warmReader"),0)
+    App.forget(owner)
+    release_reader(owner)
+}
+
+priv fn build_web(owner: View) -> u64 needs { App, Kit, Views, Covers } {
+    // All creation is main-thread only. Hold a single framework reference
+    // across teardown and memory-pressure recovery.
+    let key = Kit.selector(c"leafWebLoaded")
+    if Views.associated(owner.raw,key) == 0 {
+        if App.load() == 0 { return 0 }
+
+        set_flag(owner.raw,key,true)
+    }
+    let bundle = App.main_bundle(App.bundle())
+    let .Some(url) = App.resource(bundle,caption(c"index"),caption(c"html")) else { return 0 }
+    let .Some(html) = App.read(Kit.string(),url,4,0) else { return 0 }
+
+    let content = App.content(window_of(owner))
+    let size = Kit.bounds(content)
+    let web = App.create(owner.raw,content.raw,size.w,size.h,html.raw)
+
+    web
+}
+priv fn start_web(owner: View) needs { App, Kit, Views, Covers } {
+    if state(owner,c"web") != 0 { return }
+    mark_time(owner,c"readerStart")
+    let web = build_web(owner)
+    if web != 0 {
+        assign(owner,c"web",web)
+        Kit.release(View { raw: web })
+    } else {
+        assign(owner,c"requested",0)
+        App.send(owner,caption(c"fail"),caption(c"The reading view could not start. Check that Leaf is installed correctly."))
+    }
+}
+
+@export("leaf_warm")
+pub fn warm_reader(raw: u64, action: u64) {
+    provide { App, Kit, Views, Covers } {
+        let owner = View { raw }
+        if action == Kit.selector(c"warmReader") {
+            if closing(owner) || counter(owner,c"suspendedWarmup") != 0 || counter(owner,c"coldControl") != 0 { return }
+        }
+        start_web(owner)
+    }
+}
+
+@export("leaf_pressure_changed")
+pub fn pressure_changed(raw: u64, action: u64, events: u64) {
+    provide { App, Kit, Views, Covers } {
+        let owner = View { raw }
+        let busy = state(owner,c"web") != 0 || state(owner,c"requested") != 0 || state(owner,c"active") != 0 ||
+            closing(owner) || counter(owner,c"coldControl") != 0
+        let warning = if (events & 6) != 0 { 1i64 } else { 0i64 }
+        let normal = if (events & 1) != 0 { 1i64 } else { 0i64 }
+        let decision = leafcore.pressure_action(warning,normal,counter(owner,c"suspendedWarmup"),if busy { 1 } else { 0 })
+        if decision < 0 {
+            set_count(owner,c"pressureWarnings",counter(owner,c"pressureWarnings")+1)
+            set_count(owner,c"suspendedWarmup",1)
+            trim(owner)
+        } else if normal != 0 {
+            set_count(owner,c"suspendedWarmup",0)
+            if decision > 0 { schedule_warm(owner) }
+        }
+    }
+}
+
+@export("leaf_close_window")
+pub fn close_window(raw: u64, action: u64, note: u64) {
+    provide { App, Kit, Views, Covers } {
+        let owner = View { raw }
+        trim(owner)
+        cancel_idle(owner)
+        let timer = App.timer(App.timer_class(),90.0,owner,Kit.selector(c"expireIdle:"),0,false)
+        assign(owner,c"idleTimer",timer.raw)
+    }
+}
+
+@export("leaf_idle")
+pub fn expire_idle(raw: u64, action: u64, timer: u64) {
+    provide { App, Kit } {
+        let owner = View { raw }
+        if state(owner,c"idleTimer") != timer { return }
+        let app = App.shared(App.application())
+        if !App.visible(window_of(owner)) && App.modal(app) == 0 { App.quit(app,0) }
+    }
+}
+
+@export("leaf_reopen")
+pub fn reopen(raw: u64, action: u64, app: u64, visible: bool) -> bool {
+    provide { App, Kit, Views, Covers } {
+        let owner = View { raw }
+        cancel_idle(owner)
+        App.show(window_of(owner),0)
+        schedule_warm(owner)
+        true
+    }
+}
+
+@export("leaf_no")
+pub fn decline(raw: u64, action: u64, sender: u64) -> bool { false }
+
+@export("leaf_exit")
+pub fn will_exit(raw: u64, action: u64, note: u64) {
+    provide { App, Kit, Xml, Stream, Launch } {
+        let owner = View { raw }
+        let source = state(owner,c"pressure")
+        if source != 0 { Launch.cancel(source) }
+        let monitor = state(owner,c"gestureMonitor")
+        if monitor != 0 { App.remove(App.event(), View { raw: monitor }) }
+        let roots = state(owner,c"roots")
+        if roots == 0 { return }
+        let records = App.values(View { raw: roots })
+        let base = Xml.concat(Xml.resolve(Stream.temp()),literal(c"/"))
+        for i in 0i64..Kit.count(records) {
+            let record = Node { raw: Kit.at(records,i).raw }
+            let path = xml_get(record,literal(c"root"))
+            let temporary = xml_get(record,literal(c"temporary"))
+            if temporary.raw != 0 && App.number(View { raw: temporary.raw }) != 0 && xml_prefix(path,base) {
+                let _ = Stream.remove(Xml.manager(Xml.files()),path,0)
+            }
+        }
+    }
+}
+
+priv fn lifecycle(cls: View) needs { Views, Kit } {
+    launch_handlers(cls)
+    // Keep the Finder file-open route available before the launch notification.
+    bind_view(cls,c"application:openFiles:",Views.leaf_files().raw(),c"v@:@@")
+    bind_view(cls,c"applicationShouldRestoreSecureApplicationState:",Views.leaf_no().raw(),c"B@:@")
+    bind_view(cls,c"applicationShouldSaveSecureApplicationState:",Views.leaf_no().raw(),c"B@:@")
+    bind_view(cls,c"applicationShouldTerminateAfterLastWindowClosed:",Views.leaf_no().raw(),c"B@:@")
+    bind_view(cls,c"applicationShouldHandleReopen:hasVisibleWindows:",Views.leaf_reopen().raw(),c"B@:@B")
+    bind_view(cls,c"applicationWillTerminate:",Views.leaf_exit().raw(),c"v@:@")
+}
+priv fn window_handlers(cls: View) needs { Views, Kit } {
+    bind_view(cls,c"windowWillClose:",Views.leaf_close_window().raw(),c"v@:@")
+    bind_view(cls,c"expireIdle:",Views.leaf_idle().raw(),c"v@:@")
+    bind_view(cls,c"pressureChanged:",Views.leaf_pressure_changed().raw(),c"v@:Q")
+    bind_view(cls,c"warmReader",Views.leaf_warm().raw(),c"v@:")
+    bind_view(cls,c"startWeb",Views.leaf_warm().raw(),c"v@:")
+}

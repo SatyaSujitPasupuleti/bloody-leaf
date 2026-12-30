@@ -1,0 +1,75 @@
+namespace reader
+
+// Archive buffers are reused on the next entry. NSData copies the bytes
+// before the autorelease pool drains and the dictionary retains the copy.
+priv extern service ArchiveSink {
+    @objc_class("NSData") fn data() -> Node
+    @objc_class("NSAutoreleasePool") fn pool() -> Node
+    @objc("new") fn create(cls: Node) -> Node
+    @objc("drain") fn drain(pool: Node)
+    @objc("dataWithBytes:length:") fn copy(cls: Node, @ptr bytes: [u8], length: u64) -> Node
+}
+
+priv fn store_entry(context: u64, path: [u8], bytes: [u8]) -> bool needs { ArchiveSink, Xml } {
+    let memory = Node { raw: context }
+    let name = ArchiveSink.copy(ArchiveSink.data(), path, path.len())
+    let .Some(str) = Xml.decode_text(Xml.alloc(Xml.string()), name, 4) else { return false }
+    let key = resource_path(literal(c"/LeafArchive"), Xml.auto(str), memory)
+    if key.raw == 0 || xml_get(memory, key).raw != 0 { return false }
+    Xml.put(memory, ArchiveSink.copy(ArchiveSink.data(), bytes, bytes.len()), key)
+    true
+}
+
+priv fn limits() -> zip.Options {
+    zip.Options {
+        max_entries: 20000
+        max_archive_bytes: 4194304
+        max_inflated_bytes: 8388607
+        max_entry_bytes: 8388607
+        max_inflate_bytes: 8388607
+    }
+}
+
+// bytes_at_into appends. Reset the length while retaining the allocation.
+priv fn read_entry(book: zip.Archive, index: u64, mut scratch: zip.DecodeScratch, mut buffer: Vec<u8>) fails { zip.Error } {
+    buffer.clear()
+    let _ = book.bytes_at_into(index, limits(), mut scratch, mut buffer)?
+}
+
+priv fn unpack(context: u64, data: [u8]) -> i64 needs { ArchiveSink, Xml } fails { zip.Error } {
+    let opts = limits()
+    let book = zip.Archive.from_bytes_with(data, opts)?
+    let entries = book.entries()
+    let scratch = zip.DecodeScratch.new()
+    let buffer = Vec.new<u8>()
+    for i in 0u64..entries.len() {
+        let entry = entries[i]
+        if entry.path.ends_with("/") { continue }
+        read_entry(book, i, mut scratch, mut buffer)?
+        let pool = ArchiveSink.create(ArchiveSink.pool())
+        let ok = store_entry(context, entry.path, buffer)
+        ArchiveSink.drain(pool)
+        if !ok { return 0 }
+    }
+    1
+}
+
+@export("leaf_decode")
+pub fn decode(context: u64, data: [u8]) -> i64 {
+    provide { ArchiveSink, Xml } { unpack(context, data) ?? 0 }
+}
+
+test "stored and deflated EPUB entries" {
+    let book = zip.Archive.new()
+    book.put("mimetype", b"application/epub+zip", .Stored)?
+    book.put("Text/1.xhtml", b"<p>Leaf</p>", .Deflated)?
+    let copy = zip.Archive.from_bytes_with(book.to_bytes(), limits())?
+    assert copy.entries().len() == 2
+    let scratch = zip.DecodeScratch.new()
+    let buffer = Vec.new<u8>()
+    read_entry(copy, 0, mut scratch, mut buffer)?
+    assert buffer.len() == 20
+    read_entry(copy, 1, mut scratch, mut buffer)?
+    assert buffer.len() == 11
+    assert std.bytes.to_str(buffer)? == "<p>Leaf</p>"
+}

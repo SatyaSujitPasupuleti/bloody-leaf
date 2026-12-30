@@ -1,0 +1,71 @@
+namespace reader
+
+// These handles are borrowed for the duration of each call. macOS owns the app singleton.
+@repr(transparent) @derive(Copy) priv struct Object { priv raw: u64 }
+@repr(C) @derive(Copy) priv struct Rect { x: f64, y: f64, width: f64, height: f64 }
+@repr(C) @derive(Copy) priv struct Size { width: f64, height: f64 }
+
+priv extern service Mac {
+    @objc_class("NSAutoreleasePool") fn pool_class() -> Object
+    @objc_class("NSApplication") fn application() -> Object
+    @objc_class("NSWindow") fn window_class() -> Object
+    @objc("new") fn create(cls: Object) -> Object
+    @objc("drain") fn drain(pool: Object)
+    @objc("sharedApplication") fn shared(cls: Object) -> Object
+    @objc("setDelegate:") fn delegate(app: Object, owner: Object)
+    @objc("run") fn run(app: Object)
+    @objc("alloc") fn alloc(cls: Object) -> Object
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window(instance: Object, move rect: Rect, style: u64, backing: u64, delayed: bool) -> Object
+    @objc("setRestorable:") fn restorable(window: Object, value: bool)
+    @objc("setTitlebarAppearsTransparent:") fn transparent(window: Object, value: bool)
+    @objc("setTitleVisibility:") fn visibility(window: Object, value: i64)
+    @objc("setMinSize:") fn minimum(window: Object, move size: Size)
+    @objc("center") fn center(window: Object)
+    @objc("release") fn release(instance: Object)
+    // Darwin CLOCK_UPTIME_RAW and CLOCK_THREAD_CPUTIME_ID use nanoseconds.
+    fn nanos(clock: i32) -> u64 = "clock_gettime_nsec_np"
+    fn priority() -> u32 = "qos_class_self"
+}
+
+pub fn main() {
+    provide { Mac, Views, Kit, Covers, App } {
+        let began = Mac.nanos(8)
+        let thread = Mac.nanos(16)
+        let pool = Mac.create(Mac.pool_class())
+        let app = Mac.shared(Mac.application())
+        let ready = Mac.nanos(8)
+        let cpu = Mac.nanos(16) - thread
+        let cls = Views.allocate(Covers.object(),c"Leaf",0)
+        lifecycle(cls)
+        Views.register(cls)
+        let owner = Mac.create(Object { raw: cls.raw })
+        let model = Kit.map(Kit.dictionary())
+        Views.associate(owner.raw,Kit.selector(c"leafModel"),model.raw,1)
+        let trace = Kit.map(Kit.dictionary())
+        put_field(model,c"launchTrace",trace)
+        put_field(trace,c"main",App.real(Kit.number(),began.to_f64()/1000000.0))
+        put_field(trace,c"appkit",App.real(Kit.number(),ready.to_f64()/1000000.0))
+        put_field(trace,c"startup_thread_ms",App.real(Kit.number(),cpu.to_f64()/1000000.0))
+        put_field(trace,c"startup_qos",Kit.integer(Kit.number(),Mac.priority().to_i64()))
+        Mac.delegate(app, owner)
+        put_field(trace,c"run",App.real(Kit.number(),Mac.nanos(8).to_f64()/1000000.0))
+        Mac.drain(pool)
+        Mac.run(app)
+        Mac.release(owner)
+    }
+}
+
+// Transfer the +1 NSWindow to the delegate. Full-size content, titled, resizable.
+@export("leaf_window")
+pub fn make_window() -> u64 {
+    provide { Mac, Views, Kit } {
+        let rect = Rect { x: 0.0, y: 0.0, width: 1120.0, height: 744.0 }
+        let win = Mac.window(Mac.alloc(Mac.window_class()), move rect, 32783, 2, false)
+        Mac.restorable(win, false)
+        Mac.transparent(win, true)
+        Mac.visibility(win, 1)
+        Mac.minimum(win, Size { width: 800.0, height: 540.0 })
+        Mac.center(win)
+        win.raw
+    }
+}

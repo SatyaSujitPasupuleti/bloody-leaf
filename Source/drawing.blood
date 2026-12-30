@@ -1,0 +1,194 @@
+namespace reader
+
+// Drawing takes place on AppKit's main thread with the current flipped context.
+@repr(transparent) @derive(Copy) priv struct Ink { priv raw: u64 }
+@repr(C) @derive(Copy) priv struct Box { x: f64, y: f64, w: f64, h: f64 }
+@repr(C) @derive(Copy) priv struct Dimensions { w: f64, h: f64 }
+@derive(Copy) priv struct Keys { font: Ink, color: Ink, style: Ink }
+
+priv extern service Paint {
+    @objc_class("NSColor") fn color() -> Ink
+    @objc_class("NSShadow") fn shadow() -> Ink
+    @objc_class("NSBezierPath") fn path() -> Ink
+    @objc_class("NSGraphicsContext") fn context() -> Ink
+    @objc_class("NSGradient") fn gradient() -> Ink
+    @objc_class("NSFont") fn font() -> Ink
+    @objc_class("NSString") fn string() -> Ink
+    @objc_class("NSNumber") fn number() -> Ink
+    @objc_class("NSMutableArray") fn array() -> Ink
+    @objc_class("NSMutableDictionary") fn dictionary() -> Ink
+    @objc_class("NSMutableParagraphStyle") fn style() -> Ink
+    @objc("alloc") fn alloc(cls: Ink) -> Ink
+    @objc("new") fn create(cls: Ink) -> Ink
+    @objc("release") fn release(obj: Ink)
+    @objc("array") fn list(cls: Ink) -> Ink
+    @objc("addObject:") fn append(list: Ink, item: Ink)
+    @objc("dictionary") fn map(cls: Ink) -> Ink
+    @objc("setObject:forKey:") fn put(dict: Ink, value: Ink, key: Ink)
+    @objc("objectForKey:") fn get(dict: Ink, key: Ink) -> Option<Ink>
+    @objc("stringWithUTF8String:") fn text(cls: Ink, value: std.ffi.CStr) -> Ink
+    @objc("stringByAppendingString:") fn concat(s: Ink, suffix: Ink) -> Ink
+    @objc("integerValue") fn integer(n: Ink) -> i64
+    @objc("numberWithInteger:") fn box(cls: Ink, n: i64) -> Ink
+    @objc("stringValue") fn digits(n: Ink) -> Ink
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn rgb(cls: Ink, r: f64, g: f64, b: f64, a: f64) -> Ink
+    @objc("colorWithWhite:alpha:") fn gray(cls: Ink, w: f64, a: f64) -> Ink
+    @objc("whiteColor") fn white(cls: Ink) -> Ink
+    @objc("clearColor") fn clear(cls: Ink) -> Ink
+    @objc("labelColor") fn primary(cls: Ink) -> Ink
+    @objc("secondaryLabelColor") fn secondary(cls: Ink) -> Ink
+    @objc("setFill") fn fill_color(color: Ink)
+    @objc("setStroke") fn stroke_color(color: Ink)
+    @objc("saveGraphicsState") fn save(ctx: Ink)
+    @objc("restoreGraphicsState") fn restore(ctx: Ink)
+    @objc("setShadowOffset:") fn offset(shadow: Ink, move delta: Dimensions)
+    @objc("setShadowColor:") fn shade(shadow: Ink, color: Ink)
+    @objc("setShadowBlurRadius:") fn blur(shadow: Ink, radius: f64)
+    @objc("set") fn apply(shadow: Ink)
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded(cls: Ink, move rect: Box, x: f64, y: f64) -> Ink
+    @objc("addClip") fn clip(path: Ink)
+    @objc("fill") fn fill(path: Ink)
+    @objc("initWithColors:") fn colors(obj: Ink, list: Ink) -> Ink
+    @objc("initWithStartingColor:endingColor:") fn blend(obj: Ink, start: Ink, end: Ink) -> Ink
+    @objc("drawInRect:angle:") fn wash(obj: Ink, move rect: Box, angle: f64)
+    @objc("size") fn size(image: Ink) -> Dimensions
+    @objc("isValid") fn valid(image: Ink) -> bool
+    @objc("drawInRect:fromRect:operation:fraction:respectFlipped:hints:") fn image(art: Ink, move dest: Box, move src: Box, op: u64, opacity: f64, flipped: bool, hints: Option<Ink>)
+    @objc("setLineBreakMode:") fn truncate(style: Ink, mode: u64)
+    @objc("setAlignment:") fn align(style: Ink, mode: u64)
+    @objc("systemFontOfSize:weight:") fn weighted(cls: Ink, size: f64, weight: f64) -> Ink
+    @objc("systemFontOfSize:") fn system(cls: Ink, size: f64) -> Ink
+    @objc("fontWithName:size:") fn named(cls: Ink, name: Ink, size: f64) -> Option<Ink>
+    @objc("drawInRect:withAttributes:") fn draw(s: Ink, move rect: Box, attrs: Ink)
+    fn frame(move rect: Box) = "NSFrameRect"
+    fn background(move rect: Box) = "NSRectFill"
+}
+
+priv fn dye(rgb: i64) -> Ink needs { Paint } {
+    Paint.rgb(Paint.color(), ((rgb >> 16) & 255).to_f64() / 255.0, ((rgb >> 8) & 255).to_f64() / 255.0, (rgb & 255).to_f64() / 255.0, 1.0)
+}
+
+priv fn ink_text(s: std.ffi.CStr) -> Ink needs { Paint } {
+    Paint.text(Paint.string(), s)
+}
+
+priv fn lettering(keys: Keys, text: Ink, rect: Box, font: Ink, color: Ink, centered: bool) needs { Paint } {
+    let style = Paint.create(Paint.style())
+    defer Paint.release(style)
+    if centered { Paint.align(style, 1) } else { Paint.truncate(style, 4) }
+    let attrs = Paint.map(Paint.dictionary())
+    Paint.put(attrs, font, keys.font)
+    Paint.put(attrs, color, keys.color)
+    Paint.put(attrs, style, keys.style)
+    Paint.draw(text, move rect, attrs)
+}
+
+priv fn jacket_rect(art: u64, width: f64, height: f64, hover: bool) -> Box needs { Paint } {
+    let size = Dimensions { w: 2.0, h: 3.0 }
+    if art != 0 {
+        let actual = Paint.size(Ink { raw: art })
+        if actual.w >= 1.0 && actual.h >= 1.0 { size = actual }
+    }
+    let scale = std.num.min((width - 24.0) / size.w, (height - 10.0) / size.h)
+    let rise: f64 = if hover { 4.0 } else { 0.0 }
+    Box { x: ((width - size.w * scale) / 2.0).round(), y: (height - size.h * scale).round() - rise,
+          w: (size.w * scale).round(), h: (size.h * scale).round() }
+}
+
+priv fn draw_jacket(keys: Keys, book: Ink, art: u64, rect: Box) needs { Paint } {
+    let ctx = Paint.context()
+    Paint.save(ctx)
+    let shadow = Paint.create(Paint.shadow())
+    defer Paint.release(shadow)
+    Paint.offset(shadow, Dimensions { w: 0.0, h: -4.0 })
+    Paint.blur(shadow, 10.0)
+    Paint.shade(shadow, Paint.gray(Paint.color(), 0.0, 0.35))
+    Paint.apply(shadow)
+    let shape = Paint.rounded(Paint.path(), Box { ..rect }, 3.0, 3.0)
+    Paint.fill_color(dye(0x364a48))
+    Paint.fill(shape)
+    Paint.restore(ctx)
+    Paint.save(ctx)
+    Paint.clip(shape)
+    let image = Ink { raw: art }
+    if art != 0 && Paint.valid(image) {
+        Paint.image(image, Box { ..rect }, Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, 2, 1.0, true, .None)
+    } else {
+        Paint.stroke_color(dye(0xb29b67))
+        Paint.frame(Box { x: rect.x + 10.0, y: rect.y + 10.0, w: rect.w - 20.0, h: rect.h - 20.0 })
+        if Paint.get(book, ink_text(c"title")) is .Some(title) {
+            let font = if Paint.named(Paint.font(), ink_text(c"Georgia-Bold"), 17.0) is .Some(f) { f } else { Paint.system(Paint.font(), 17.0) }
+            let inset = rect.h * 0.28
+            lettering(keys, title, Box { x: rect.x + 19.0, y: rect.y + inset, w: rect.w - 38.0, h: rect.h - 2.0 * inset }, font, dye(0xffe6ae), true)
+        }
+    }
+    let stops = Paint.list(Paint.array())
+    let color = Paint.color()
+    Paint.append(stops, Paint.gray(color, 0.0, 0.3))
+    Paint.append(stops, Paint.gray(color, 1.0, 0.14))
+    Paint.append(stops, Paint.gray(color, 0.0, 0.21))
+    Paint.append(stops, Paint.gray(color, 1.0, 0.08))
+    Paint.append(stops, Paint.clear(color))
+    let binding = Paint.colors(Paint.alloc(Paint.gradient()), stops)
+    Paint.wash(binding, Box { w: rect.w * 0.075, ..rect }, 0.0)
+    Paint.release(binding)
+    Paint.restore(ctx)
+}
+
+priv fn captions_for(keys: Keys, book: Ink, w: f64, h: f64, captions: bool, medium: f64) needs { Paint } {
+    let percent = if Paint.get(book, ink_text(c"percent")) is .Some(n) { Paint.integer(n) } else { 0i64 }
+    let remote = if Paint.get(book, ink_text(c"remote")) is .Some(flag) { Paint.integer(flag) != 0 } else { false }
+    let dated = if Paint.get(book, ink_text(c"date")) is .Some(_) { true } else { false }
+    let fresh = !dated && !remote && percent < 100
+    if fresh {
+        Paint.fill_color(dye(0x32639b))
+        Paint.fill(Paint.rounded(Paint.path(), Box { x: 12.0, y: h + 14.0, w: 39.0, h: 16.0 }, 8.0, 8.0))
+    }
+    let status = if fresh { ink_text(c"NEW") }
+        else if remote { ink_text(c"☁ Download") }
+        else if percent == 100 { ink_text(c"Finished") }
+        else { Paint.concat(Paint.digits(Paint.box(Paint.number(), percent)), ink_text(c"%")) }
+    let x: f64 = if fresh { 18.0 } else { 12.0 }
+    let secondary = Paint.secondary(Paint.color())
+    let tint = if fresh { Paint.white(Paint.color()) } else { secondary }
+    let plain = Paint.system(Paint.font(), 12.0)
+    lettering(keys, status, Box { x, y: h + 15.0, w: w - 58.0, h: 17.0 }, Paint.weighted(Paint.font(), 11.0, medium), tint, false)
+    lettering(keys, ink_text(c"•••"), Box { x: w - 34.0, y: h + 14.0, w: 25.0, h: 20.0 }, plain, secondary, false)
+    if captions {
+        if Paint.get(book, ink_text(c"title")) is .Some(title) {
+            lettering(keys, title, Box { x: 12.0, y: h + 37.0, w: w - 24.0, h: 18.0 }, Paint.weighted(Paint.font(), 13.0, medium), Paint.primary(Paint.color()), false)
+        }
+        if Paint.get(book, ink_text(c"author")) is .Some(author) {
+            lettering(keys, author, Box { x: 12.0, y: h + 55.0, w: w - 24.0, h: 17.0 }, plain, secondary, false)
+        }
+    }
+}
+
+@export("leaf_draw_jacket")
+pub fn draw_tile(record: u64, art: u64, width: f64, height: f64, hover: i64, dark: i64, captions: i64, font: u64, color: u64, style: u64, medium: f64) {
+    provide { Paint } {
+        if record == 0 { return }
+        let keys = Keys { font: Ink { raw: font }, color: Ink { raw: color }, style: Ink { raw: style } }
+        let book = Ink { raw: record }
+        draw_jacket(keys, book, art, jacket_rect(art, width, height, hover != 0))
+        let top = if dark != 0 { dye(0x825d40) } else { dye(0xc49a71) }
+        let bottom = if dark != 0 { dye(0x39261c) } else { dye(0x75492d) }
+        let wood = Paint.blend(Paint.alloc(Paint.gradient()), top, bottom)
+        Paint.wash(wood, Box { x: 0.0, y: height, w: width, h: 6.0 }, 90.0)
+        Paint.release(wood)
+        captions_for(keys, book, width, height, captions != 0, medium)
+    }
+}
+
+@export("leaf_draw_wood")
+pub fn draw_wood(x: f64, y: f64, w: f64, h: f64, dark: i64, side: i64) {
+    provide { Paint } {
+        let tone = if dark != 0 {
+            if side != 0 { dye(0x272624) } else { dye(0x1f1e1d) }
+        } else {
+            if side != 0 { dye(0xe9e5dc) } else { dye(0xf7f4ee) }
+        }
+        Paint.fill_color(tone)
+        Paint.background(Box { x, y, w, h })
+    }
+}

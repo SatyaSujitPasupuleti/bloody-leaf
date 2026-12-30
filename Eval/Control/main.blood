@@ -1,0 +1,10 @@
+namespace control
+@repr(transparent) @derive(Copy) priv struct App { priv raw: u64 }
+priv extern service Kit {
+    @objc_class("NSApplication") fn app() -> App
+    @objc("sharedApplication") fn shared(cls: App) -> App
+    @objc("run") fn run(app: App)
+}
+pub fn main() {
+    provide { Kit } { Kit.run(Kit.shared(Kit.app())) }
+}

@@ -1,0 +1,368 @@
+namespace reader
+
+@repr(transparent) @derive(Copy) priv struct View { priv raw: u64 }
+@repr(C) @derive(Copy) pub struct Frame { x: f64, y: f64, w: f64, h: f64 }
+@repr(C) @derive(Copy) priv struct Extent { w: f64, h: f64 }
+
+// These references remain owned by the window hierarchy.
+@repr(C) @derive(Copy) pub struct ShelfViews {
+    shelf: u64, rail: u64, scroll: u64, grid: u64, title: u64, scope: u64, empty: u64
+}
+
+priv extern service Kit {
+    @objc_class("NSCache") fn cache() -> View
+    @objc("setCountLimit:") fn limit(cache: View, count: u64)
+    @objc("stringByAppendingPathComponent:") fn component(base: View, path: View) -> View
+    @objc("initByReferencingFile:") fn reference(image: View, file: View) -> Option<View>
+    fn lookup(name: std.ffi.CStr) -> View = "objc_getClass"
+    @objc_class("NSMutableDictionary") fn dictionary() -> View
+    @objc_class("NSMutableArray") fn array() -> View
+    @objc_class("NSImage") fn image() -> View
+    @objc_class("NSNumber") fn number() -> View
+    @objc("new") fn new(cls: View) -> View
+    @objc("dictionary") fn map(cls: View) -> View
+    @objc("array") fn list(cls: View) -> View
+    @objc("allValues") fn values(dict: View) -> View
+    @objc("setObject:forKey:") fn put(dict: View, obj: View, key: View)
+    @objc("objectForKey:") fn get(dict: View, key: View) -> Option<View>
+    @objc("removeObjectForKey:") fn remove(dict: View, key: View)
+    @objc("count") fn count(list: View) -> i64
+    @objc("objectAtIndex:") fn at(list: View, i: i64) -> View
+    @objc("addObject:") fn append(list: View, obj: View)
+    @objc("isEqual:") fn equal(a: View, b: View) -> bool
+    @objc("stringByAppendingString:") fn join(a: View, b: View) -> View
+    @objc("setTitle:") fn title(button: View, value: View)
+    @objc("setBordered:") fn border(button: View, flag: bool)
+    @objc("setTarget:") fn target(button: View, receiver: View)
+    @objc("setAction:") fn set_action(button: View, action: u64)
+    @objc("book") fn book(tile: View) -> Option<View>
+    @objc("setBook:") fn bind_book(tile: View, row: View)
+    @objc("captions") fn captions(tile: View) -> bool
+    @objc("setCaptions:") fn show_captions(tile: View, value: bool)
+    @objc("setArt:") fn art(tile: View, cover: Option<View>)
+    @objc("setNeedsDisplay:") fn invalidate(tile: View, value: bool)
+    @objc("setToolTip:") fn tooltip(tile: View, label: View)
+    @objc("setAccessibilityLabel:") fn accessibility(tile: View, label: View)
+    @objc("superview") fn parent(tile: View) -> Option<View>
+    @objc("removeFromSuperview") fn detach(tile: View)
+    @objc("contentSize") fn content_size(scroll: View) -> Extent
+    @objc("contentView") fn clip(scroll: View) -> View
+    @objc("bounds") fn bounds(clip: View) -> Frame
+    @objc("numberWithLongLong:") fn integer(cls: View, value: i64) -> View
+    @objc("integerValue") fn value(num: View) -> i64
+    @objc("length") fn length(text: View) -> i64
+    @objc("setSubviews:") fn children(panel: View, list: View)
+    @objc("boldSystemFontOfSize:") fn bold(cls: View, size: f64) -> View
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: View, name: View, description: Option<View>) -> Option<View>
+    @objc("setImage:") fn icon(button: View, img: Option<View>)
+    @objc("setImagePosition:") fn position(button: View, value: i64)
+    @objc("setImageScaling:") fn scale(button: View, value: i64)
+    @objc("setAlignment:") fn align(button: View, value: i64)
+    @objc("setLineBreakMode:") fn wrap(button: View, value: i64)
+    @objc("setTag:") fn tag(button: View, value: i64)
+    @objc("setWantsLayer:") fn wants_layer(button: View, flag: bool)
+    @objc("layer") fn backing(button: View) -> Option<View>
+    @objc("setCornerRadius:") fn radius(layer: View, value: f64)
+    @objc("setBackgroundColor:") fn fill(layer: View, value: u64)
+    @objc("colorWithWhite:alpha:") fn gray(cls: View, white: f64, alpha: f64) -> View
+    @objc("CGColor") fn cg(color: View) -> u64
+    @objc_class("NSScrollView") fn scroll() -> View
+    @objc_class("NSTextField") fn field() -> View
+    @objc_class("NSButton") fn button() -> View
+    @objc_class("NSFont") fn font() -> View
+    @objc_class("NSColor") fn color() -> View
+    @objc_class("NSString") fn string() -> View
+    @objc("stringWithUTF8String:") fn text(cls: View, text: std.ffi.CStr) -> View
+    @objc("alloc") fn alloc(cls: View) -> View
+    @objc("initWithFrame:") fn create(obj: View, move rect: Frame) -> View
+    @objc("release") fn release(obj: View)
+    @objc("addSubview:") fn attach(parent: View, child: View)
+    @objc("setAutoresizingMask:") fn resize(obj: View, mask: u64)
+    @objc("setFrame:") fn frame(obj: View, move rect: Frame)
+    @objc("setFrameSize:") fn extent(obj: View, move size: Extent)
+    @objc("setRail:") fn rail(obj: View, flag: bool)
+    @objc("setDrawsBackground:") fn background(obj: View, flag: bool)
+    @objc("setAutohidesScrollers:") fn autohide(obj: View, flag: bool)
+    @objc("setHasVerticalScroller:") fn vertical(obj: View, flag: bool)
+    @objc("setDocumentView:") fn document(obj: View, child: View)
+    @objc("labelWithString:") fn label(cls: View, text: View) -> View
+    @objc("fontWithName:size:") fn named(cls: View, name: View, size: f64) -> Option<View>
+    @objc("setFont:") fn set_font(obj: View, font: View)
+    @objc("secondaryLabelColor") fn secondary(cls: View) -> View
+    @objc("setTextColor:") fn set_color(obj: View, color: View)
+    @objc("buttonWithTitle:target:action:") fn action(cls: View, text: View, target: View, action: u64) -> View
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+}
+
+priv fn caption(name: std.ffi.CStr) -> View needs { Kit } {
+    Kit.text(Kit.string(), name)
+}
+
+priv fn pane(parent: View, cls: View, rect: Frame, mask: u64) -> View needs { Kit } {
+    let v = Kit.create(Kit.alloc(cls), rect)
+    Kit.resize(v, mask)
+    Kit.attach(parent, v)
+    Kit.release(v)
+    v
+}
+
+priv fn shelf_label(parent: View, title: std.ffi.CStr, rect: Frame) -> View needs { Kit } {
+    let v = Kit.label(Kit.field(), caption(title))
+    Kit.frame(v, rect)
+    Kit.attach(parent, v)
+    v
+}
+
+@export("leaf_shelf")
+pub fn install_shelf(parent: u64, owner: u64, width: f64, height: f64) -> ShelfViews {
+    provide { Kit } {
+        let whole = Frame { x: 0.0, y: 0.0, w: width, h: height }
+        let side = Frame { x: 0.0, y: 0.0, w: 200.0, h: height }
+        let shelf = pane(View { raw: parent }, Kit.lookup(c"Wood"), whole, 18)
+        let left = pane(shelf, Kit.scroll(), side, 16)
+        Kit.background(left, false)
+        let rail = Kit.create(Kit.alloc(Kit.lookup(c"Wood")), side)
+        Kit.rail(rail, true)
+        Kit.document(left, rail)
+        Kit.release(rail)
+        let area = Frame { x: 200.0, y: 0.0, w: width - 200.0, h: height }
+        let scroll = pane(shelf, Kit.scroll(), area, 18)
+        Kit.background(scroll, false)
+        Kit.vertical(scroll, true)
+        Kit.autohide(scroll, true)
+        let grid = Kit.create(Kit.alloc(Kit.lookup(c"Flipped")), Frame { x: 0.0, ..area })
+        Kit.document(scroll, grid)
+        Kit.release(grid)
+        let title = shelf_label(grid, c"All", Frame { x: 40.0, y: 50.0, w: 500.0, h: 45.0 })
+        if Kit.named(Kit.font(), caption(c"Georgia-Bold"), 33.0) is .Some(font) { Kit.set_font(title, font) }
+        let scope = shelf_label(grid, c"", Frame { x: 40.0, y: 99.0, w: 510.0, h: 20.0 })
+        Kit.set_color(scope, Kit.secondary(Kit.color()))
+        let empty = shelf_label(grid, c"No books here yet.", Frame { x: 40.0, y: 150.0, w: 400.0, h: 24.0 })
+        let more = Kit.action(Kit.button(), caption(c"••• ⌄"), View { raw: owner }, Kit.selector(c"options:"))
+        Kit.frame(more, Frame { x: width - 81.0, y: 32.0, w: 69.0, h: 30.0 })
+        Kit.resize(more, 1)
+        Kit.attach(shelf, more)
+        ShelfViews { shelf: shelf.raw, rail: rail.raw, scroll: scroll.raw, grid: grid.raw, title: title.raw, scope: scope.raw, empty: empty.raw }
+    }
+}
+
+priv fn field_or_empty(record: View, name: View) -> View needs { Kit } {
+    if Kit.get(record, name) is .Some(text) { text } else { caption(c"") }
+}
+
+priv fn tile_for(keep: View, path: View, owner: View, result: View) -> View needs { Kit } {
+    if Kit.get(keep, path) is .Some(tile) {
+        Kit.append(result, tile)
+        Kit.remove(keep, path)
+        return tile
+    }
+    let tile = Kit.new(Kit.lookup(c"Jacket"))
+    Kit.title(tile, caption(c""))
+    Kit.border(tile, false)
+    Kit.target(tile, owner)
+    Kit.set_action(tile, Kit.selector(c"openTile:"))
+    Kit.append(result, tile)
+    Kit.release(tile)
+    tile
+}
+
+priv fn bind_tile(tile: View, row: View, labels: bool) needs { Kit } {
+    if Kit.book(tile) is .Some(previous) {
+        if Kit.equal(previous, row) && Kit.captions(tile) == labels { return }
+        let cover = caption(c"coverFile")
+        if !Kit.equal(field_or_empty(previous, cover), field_or_empty(row, cover)) {
+            Kit.art(tile, .None)
+        }
+    }
+    Kit.bind_book(tile, row)
+    Kit.show_captions(tile, labels)
+    Kit.invalidate(tile, true)
+    let title = field_or_empty(row, caption(c"title"))
+    let author = field_or_empty(row, caption(c"author"))
+    let label = Kit.join(Kit.join(title, caption(c" — ")), author)
+    Kit.tooltip(tile, label)
+    Kit.accessibility(tile, label)
+}
+
+@export("leaf_tiles")
+pub fn tiles(owner: u64, panel: u64, canvas: u64, entries: u64, old: u64, output: u64, scoped: i64, labels: i64) {
+    provide { Kit } {
+        let scroll = View { raw: panel }
+        let grid = View { raw: canvas }
+        let rows = View { raw: entries }
+        let target = View { raw: owner }
+        let result = View { raw: output }
+        let size = Kit.content_size(scroll)
+        let clip = Kit.clip(scroll)
+        let bounds = Kit.bounds(clip)
+        let style = leafcore.ShelfStyle { scoped: scoped != 0, labels: labels != 0 }
+        let count = Kit.count(rows)
+        let g = leafcore.grid(size.w, bounds.y, bounds.y + bounds.h, count, style)
+        Kit.extent(grid, Extent { w: size.w, h: std.num.max(size.h, g.bottom) })
+        let current = Kit.bounds(clip)
+        if current.y != bounds.y || current.h != bounds.h {
+            g = leafcore.grid(size.w, current.y, current.y + current.h, count, style)
+        }
+        let path_key = caption(c"path")
+        let keep = Kit.map(Kit.dictionary())
+        if old != 0 {
+            let previous = View { raw: old }
+            for i in 0i64..Kit.count(previous) {
+                let tile = Kit.at(previous, i)
+                if Kit.book(tile) is .Some(row) { Kit.put(keep, tile, field_or_empty(row, path_key)) }
+            }
+        }
+        for i in g.first..g.end {
+            let row = Kit.at(rows, i)
+            let tile = tile_for(keep, field_or_empty(row, path_key), target, result)
+            bind_tile(tile, row, style.labels)
+            let left = 28.0 + (i % g.columns).to_f64() * g.pitch
+            let top = g.top + (i / g.columns).to_f64() * g.stride
+            let height = g.height + if style.labels { 74.0 } else { 39.0 }
+            Kit.frame(tile, Frame { x: left, y: top, w: g.pitch, h: height })
+            if Kit.parent(tile) is .None { Kit.attach(grid, tile) }
+        }
+        let offscreen = Kit.values(keep)
+        for i in 0i64..Kit.count(offscreen) { Kit.detach(Kit.at(offscreen, i)) }
+    }
+}
+
+priv fn action_row(items: View, name: View, icon: std.ffi.CStr, code: i64, filter: Option<View>) needs { Kit } {
+    let row = Kit.list(Kit.array())
+    Kit.append(row, name)
+    Kit.append(row, caption(icon))
+    Kit.append(row, Kit.integer(Kit.number(), code))
+    if filter is .Some(value) { Kit.append(row, value) }
+    Kit.append(items, row)
+}
+
+priv fn heading_row(items: View, name: std.ffi.CStr) needs { Kit } {
+    let row = Kit.list(Kit.array())
+    Kit.append(row, caption(name))
+    Kit.append(items, row)
+}
+
+@export("leaf_sidebar_rows")
+pub fn sidebar_rows(output: u64, folders: u64, collections: u64) {
+    provide { Kit } {
+        let rows = View { raw: output }
+        action_row(rows, caption(c"Search"), c"magnifyingglass", 0, .None)
+        action_row(rows, caption(c"Reading Now"), c"house", 1, .None)
+        action_row(rows, caption(c"Add Books"), c"plus", -1, .None)
+        heading_row(rows, c"My Libraries")
+        action_row(rows, caption(c"All Libraries"), c"books.vertical", -4, .Some(caption(c"")))
+        let libraries = View { raw: folders }
+        for i in 0i64..Kit.count(libraries) {
+            let folder = Kit.at(libraries, i)
+            let name = field_or_empty(folder, caption(c"name"))
+            action_row(rows, name, c"folder", -4, Kit.get(folder, caption(c"id")))
+        }
+        action_row(rows, caption(c"Add Library…"), c"plus", -2, .None)
+        heading_row(rows, c"Library")
+        action_row(rows, caption(c"All"), c"books.vertical", 0, .None)
+        action_row(rows, caption(c"Want to Read"), c"arrow.right.circle", 0, .Some(caption(c"@want")))
+        action_row(rows, caption(c"Finished"), c"checkmark.circle", 3, .None)
+        action_row(rows, caption(c"Books"), c"book", 6, .None)
+        action_row(rows, caption(c"PDFs"), c"doc.text", 4, .None)
+        action_row(rows, caption(c"iCloud"), c"icloud", 5, .None)
+        heading_row(rows, c"My Collections")
+        action_row(rows, caption(c"Favorites"), c"heart", 2, .None)
+        if collections != 0 {
+            let names = View { raw: collections }
+            for i in 0i64..Kit.count(names) {
+                let name = Kit.at(names, i)
+                action_row(rows, name, c"list.bullet", 0, .Some(Kit.join(caption(c"#"), name)))
+            }
+        }
+        action_row(rows, caption(c"New Collection"), c"plus", -5, .None)
+        action_row(rows, caption(c"Refresh library"), c"arrow.clockwise", -3, .None)
+    }
+}
+
+@export("leaf_sidebar")
+pub fn sidebar(panel: u64, target: u64, entries: u64, scope: u64, heading: u64) {
+    provide { Kit } {
+        let rail = View { raw: panel }
+        let owner = View { raw: target }
+        let rows = View { raw: entries }
+        Kit.children(rail, Kit.list(Kit.array()))
+        let y: f64 = 58.0
+        let folder_index = 0i64
+        for i in 0i64..Kit.count(rows) {
+            let row = Kit.at(rows, i)
+            let name = Kit.at(row, 0)
+            if Kit.count(row) == 1 {
+                y = y + 18.0
+                let h = Kit.label(Kit.field(), name)
+                Kit.set_font(h, Kit.bold(Kit.font(), 13.0))
+                Kit.frame(h, Frame { x: 16.0, y, w: 174.0, h: 21.0 })
+                Kit.attach(rail, h)
+                y = y + 25.0
+                continue
+            }
+            let lib = Kit.value(Kit.at(row, 2)) == -4 && Kit.count(row) > 3
+            let custom = lib && Kit.length(Kit.at(row, 3)) > 0
+            let button = Kit.action(Kit.button(), Kit.join(caption(c"  "), name), owner, Kit.selector(c"sideClick:"))
+            Kit.icon(button, Kit.symbol(Kit.image(), Kit.at(row, 1), .None))
+            Kit.position(button, 2)
+            Kit.scale(button, 0)
+            Kit.align(button, 0)
+            Kit.tag(button, i)
+            let width = if custom { 143.0 } else { 175.0 }
+            Kit.frame(button, Frame { x: 14.0, y, w: width, h: 32.0 })
+            Kit.border(button, false)
+            Kit.wrap(button, 4)
+            let selected = if lib { Kit.equal(Kit.at(row, 3), View { raw: scope }) }
+                           else { Kit.equal(name, View { raw: heading }) }
+            if selected {
+                Kit.wants_layer(button, true)
+                if Kit.backing(button) is .Some(backing) {
+                    Kit.radius(backing, 8.0)
+                    Kit.fill(backing, Kit.cg(Kit.gray(Kit.color(), 0.55, 0.19)))
+                }
+            }
+            Kit.attach(rail, button)
+            if custom {
+                let more = Kit.action(Kit.button(), caption(c"•••"), owner, Kit.selector(c"libraryOptions:"))
+                Kit.border(more, false)
+                Kit.frame(more, Frame { x: 157.0, y, w: 33.0, h: 32.0 })
+                Kit.tag(more, folder_index)
+                folder_index = folder_index + 1
+                Kit.attach(rail, more)
+            }
+            y = y + 32.0
+        }
+        Kit.extent(rail, Extent { w: 200.0, h: y + 18.0 })
+    }
+}
+
+// The host retains this cache for the lifetime of the app. NSCache may evict
+// a cover under pressure. A visible jacket keeps its own strong reference.
+@export("leaf_art_cache")
+pub fn art_cache() -> u64 {
+    provide { Kit } {
+        let images = Kit.new(Kit.cache())
+        Kit.limit(images, 12)
+        images.raw
+    }
+}
+
+@export("leaf_load_art")
+pub fn load_art(tile: u64, cache: u64, root: u64, file: u64) {
+    provide { Kit } {
+        if tile == 0 || cache == 0 || root == 0 || file == 0 { return }
+        let button = View { raw: tile }
+        let images = View { raw: cache }
+        let name = View { raw: file }
+        if Kit.get(images, name) is .Some(found) {
+            Kit.art(button, .Some(found))
+            return
+        }
+        let path = Kit.component(View { raw: root }, name)
+        if Kit.reference(Kit.alloc(Kit.image()), path) is .Some(image) {
+            Kit.art(button, .Some(image))
+            Kit.put(images, image, name)
+            Kit.release(image)
+        }
+    }
+}

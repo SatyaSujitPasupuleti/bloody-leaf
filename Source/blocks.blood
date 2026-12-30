@@ -1,0 +1,11 @@
+namespace objc
+
+// Darwin heap blocks produced by @objc_block. The creator owns one
+// reference until the receiving API has copied the block or returned.
+@repr(transparent) pub linear struct ObjcBlock<F> { priv raw: u64 }
+
+pub fn address<F>(block: ObjcBlock<F>) -> u64 { block.raw }
+pub fn take<F>(move block: ObjcBlock<F>) -> u64 {
+    let ObjcBlock { raw } = move block
+    raw
+}

@@ -1,0 +1,141 @@
+namespace reader
+
+// macOS libarchive handles disk-backed and nonstandard ZIPs. Borrow the
+// entry name only until the next header and never extract links or devices.
+priv extern service Stream {
+    fn temp() -> Node = "NSTemporaryDirectory"
+    // Borrow the mapped NSData through the decoder's exported slice ABI.
+    fn decode_bytes(memory: u64, address: u64, size: u64) -> i64 = "leaf_decode"
+    @objc("fileExistsAtPath:isDirectory:") fn exists(fm: Node, path: Node, @ptr mut folder: [u8]) -> bool
+    @objc("dataWithContentsOfFile:options:error:") fn mapped(cls: Node, path: Node, options: u64, error: u64) -> Option<Node>
+    @objc("bytes") fn bytes(data: Node) -> u64
+    @objc("removeAllObjects") fn clear(map: Node)
+    @objc("removeItemAtPath:error:") fn remove(fm: Node, path: Node, error: u64) -> bool
+    @objc_class("NSUUID") fn uuid_class() -> Node
+    @objc("UUID") fn uuid(cls: Node) -> Node
+    @objc("UUIDString") fn identifier(uuid: Node) -> Node
+    fn reader() -> u64 = "archive_read_new"
+    fn zip_format(reader: u64) -> i32 = "archive_read_support_format_zip"
+    fn open(reader: u64, path: u64, block: u64) -> i32 = "archive_read_open_filename"
+    fn next(reader: u64, @ptr mut slot: [u64]) -> i32 = "archive_read_next_header"
+    fn name(entry: u64) -> u64 = "archive_entry_pathname"
+    fn kind(entry: u64) -> i32 = "archive_entry_filetype"
+    fn read(reader: u64, mut bytes: [u8]) -> i64 = "archive_read_data"
+    fn free(reader: u64) -> i32 = "archive_read_free"
+    fn file(path: u64, mode: std.ffi.CStr) -> u64 = "fopen"
+    fn write(@ptr bytes: [u8], width: u64, count: u64, file: u64) -> u64 = "fwrite"
+    fn close(file: u64) -> i32 = "fclose"
+    @objc("stringWithUTF8String:") fn text(cls: Node, bytes: u64) -> Option<Node>
+    @objc("fileSystemRepresentation") fn path(value: Node) -> u64
+    @objc("createDirectoryAtPath:withIntermediateDirectories:attributes:error:") fn mkdir(fm: Node, path: Node, parents: bool, attrs: u64, error: u64) -> bool
+    @objc_class("NSMutableSet") fn set_class() -> Node
+    @objc("set") fn set(cls: Node) -> Node
+    @objc("containsObject:") fn contains(set: Node, key: Node) -> bool
+    @objc("addObject:") fn add(set: Node, key: Node)
+}
+
+priv fn extract_entry(reader: u64, entry: u64, root: Node, made: Node, mut bytes: [u8], budget: u64) -> u64 needs { Stream, Xml } {
+    if entry == 0 || Stream.kind(entry) != 32768 { return 0 }
+    let raw = Stream.name(entry)
+    if raw == 0 { return 0 }
+    let .Some(name) = Stream.text(Xml.string(), raw) else { return 0 }
+    let dest = resource_path(root, name, Node { raw: 0 })
+    if dest.raw == 0 { return 0 }
+    let parent = xml_parent(dest)
+    if parent.raw == 0 { return 0 }
+    if !Stream.contains(made, parent) {
+        if !Stream.mkdir(Xml.manager(Xml.files()), parent, true, 0, 0) { return 0 }
+        Stream.add(made, parent)
+    }
+    let file = Stream.file(Stream.path(dest), c"wb")
+    if file == 0 { return 0 }
+    let used = 0u64
+    while used < budget {
+        let count = Stream.read(reader, mut bytes)
+        if count <= 0 { break }
+        let size = count.to_u64()
+        if size > budget - used || size > bytes.len() { used = budget; break }
+        used += size
+        if Stream.write(bytes, 1, size, file) != size { break }
+    }
+    let _ = Stream.close(file)
+    used
+}
+
+priv fn extract_archive(path: u64, root: u64) -> i64 needs { Stream, Xml, ArchiveSink } {
+        let directory = Node { raw: root }
+        let reader = Stream.reader()
+        if reader == 0 { return 0 }
+        let _ = Stream.zip_format(reader)
+        let made = Stream.set(Stream.set_class())
+        let success = Stream.open(reader, Stream.path(Node { raw: path }), 65536) == 0
+        if success {
+            let bytes: [u8; 65536] = [0u8; 65536]
+            let slot: [u64; 1] = [0u64]
+            let left = 536870912u64
+            for i in 0u64..20000 {
+                if left == 0 || Stream.next(reader, mut slot) != 0 { break }
+                let pool = ArchiveSink.create(ArchiveSink.pool())
+                left -= extract_entry(reader, slot[0], directory, made, mut bytes, left)
+                ArchiveSink.drain(pool)
+            }
+        }
+        let _ = Stream.free(reader)
+        if success { 1 } else { 0 }
+}
+
+@repr(C) pub struct ArchiveRoot { root: u64, temporary: i64 }
+
+priv fn file_size(file: Node) -> u64 needs { Xml } {
+    if Xml.info(Xml.manager(Xml.files()), file, 0) is .Some(attrs) { Xml.size(attrs) } else { 0 }
+}
+
+@export("leaf_expand")
+pub fn expand_archive(path: u64, memory: u64) -> ArchiveRoot {
+    provide { Stream, Xml, ArchiveSink } {
+        let fm = Xml.manager(Xml.files())
+        let book = Node { raw: path }
+        let folder: [u8; 1] = [0u8]
+        if !Stream.exists(fm, book, mut folder) { return ArchiveRoot { root: 0, temporary: 0 } }
+        if folder[0] != 0 { return ArchiveRoot { root: Xml.resolve(book).raw, temporary: 0 } }
+        if memory != 0 && file_size(book) <= 4194304 {
+            if Stream.mapped(Xml.data(), book, 1, 0) is .Some(data) {
+                let size = Xml.length(data)
+                if size > 0 && size <= 4194304 && Stream.decode_bytes(memory, Stream.bytes(data), size) != 0 {
+                    return ArchiveRoot { root: literal(c"/LeafArchive").raw, temporary: 0 }
+                }
+            }
+            Stream.clear(Node { raw: memory })
+        }
+        let name = Stream.identifier(Stream.uuid(Stream.uuid_class()))
+        let directory = Xml.join(Xml.resolve(Stream.temp()), name)
+        if !Stream.mkdir(fm, directory, false, 0, 0) { return ArchiveRoot { root: 0, temporary: 0 } }
+        if extract_archive(path, directory.raw) == 0 {
+            let _ = Stream.remove(fm, directory, 0)
+            return ArchiveRoot { root: 0, temporary: 0 }
+        }
+        ArchiveRoot { root: directory.raw, temporary: 1 }
+    }
+}
+
+// Prefix sums let the reader map a chapter-local anchor to whole-book
+// progress. Empty or missing chapters retain a nonzero share.
+@export("leaf_weights")
+pub fn chapter_weights(info: u64) {
+    provide { Xml } {
+        let result = Node { raw: info }
+        let memory = xml_get(result, literal(c"memory"))
+        let weights = Xml.list(Xml.array())
+        let total = 0i64
+        Xml.append(weights, Xml.box(Xml.number(), total))
+        if Xml.get(result, literal(c"pages")) is .Some(pages) {
+            for i in 0i64..Xml.count(pages) {
+                let file = Xml.at(pages, i)
+                let size = if memory.raw == 0 { file_size(file) } else { xml_length(xml_get(memory, file)) }
+                total += if size > 0 { size.to_i64() } else { 1 }
+                Xml.append(weights, Xml.box(Xml.number(), total))
+            }
+        }
+        Xml.put(result, weights, literal(c"weights"))
+    }
+}

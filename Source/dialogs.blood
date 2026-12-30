@@ -1,0 +1,335 @@
+namespace reader
+
+// The sheet retains its job until the completion callback. Jobs always
+// identify a book by path or library by UUID, never by transient row index.
+priv extern service Dialog {
+    @objc_block("repeatable") fn completion(f: i64 -> ()) -> objc.ObjcBlock<fn(i64) -> ()>
+    @objc_block("repeatable") fn callback(f: u64 -> ()) -> objc.ObjcBlock<fn(u64) -> ()>
+    fn ended(owner: u64, job: u64, result: i64) = "leaf_sheet_result"
+    fn changed(owner: u64, error: u64) = "leaf_default_result"
+    @objc_class("NSOpenPanel") fn panel() -> View
+    @objc("openPanel") fn open(cls: View) -> View
+    @objc("setCanChooseDirectories:") fn folders(panel: View, allow: bool)
+    @objc("setCanChooseFiles:") fn files(panel: View, allow: bool)
+    @objc("setPrompt:") fn prompt(panel: View, text: View)
+    @objc("setMessage:") fn message(panel: View, text: View)
+    @objc("setAllowedFileTypes:") fn types(panel: View, types: View)
+    @objc("setAllowsMultipleSelection:") fn multiple(panel: View, value: bool)
+    @objc("URLs") fn urls(panel: View) -> View
+    @objc("addLibrary:") fn connect(owner: View, url: View)
+    @objc("importFiles:") fn import_files(owner: View, files: View)
+    @objc("setAccessoryView:") fn accessory(alert: View, field: View)
+    @objc("addButtonWithTitle:") fn button(alert: View, title: View) -> View
+    @objc("setInformativeText:") fn explain(alert: View, text: View)
+    @objc("window") fn window(alert: View) -> View
+    @objc("setInitialFirstResponder:") fn focus(window: View, field: View)
+    @objc_class("NSCharacterSet") fn set() -> View
+    @objc("whitespaceAndNewlineCharacterSet") fn spaces(cls: View) -> View
+    @objc("stringByTrimmingCharactersInSet:") fn trim(text: View, chars: View) -> View
+    @objc_class("NSWorkspace") fn workspace() -> View
+    @objc("sharedWorkspace") fn shared(cls: View) -> View
+    @objc("bundleURL") fn bundle_url(bundle: View) -> View
+    @objc("setDefaultApplicationAtURL:toOpenContentTypeOfFileAtURL:completionHandler:") fn set_reader(ws: View, bundle: View, sample: View, block: u64)
+    @objc("command:") fn command(owner: View, args: View)
+    @objc("restorePosition:") fn restore(owner: View, path: View)
+    @objc_class("NSMenu") fn menu() -> View
+    @objc_class("NSMenuItem") fn item() -> View
+    @objc("addItemWithTitle:action:keyEquivalent:") fn add(menu: View, title: View, sel: u64, key: View) -> View
+    @objc("separatorItem") fn divider(cls: View) -> View
+    @objc("addItem:") fn append(menu: View, item: View)
+    @objc("setState:") fn check(item: View, state: i64)
+    @objc("setRepresentedObject:") fn bind(item: View, obj: View)
+    @objc("representedObject") fn payload(item: View) -> View
+    @objc("popUpMenuPositioningItem:atLocation:inView:") fn popup(menu: View, item: u64, move at: Extent, sender: View) -> bool
+}
+
+priv fn show_sheet(owner: View, sheet: View, job: View) needs { App, Kit, Dialog, Messages, Monitor } {
+    let raw = owner.raw
+    let data = Messages.retain(job).raw
+    put_field(job,c"sheet",sheet)
+    let done = Dialog.completion({ result => Dialog.ended(raw,data,result) })
+    Messages.present(sheet,window_of(owner),objc.address(done))
+    Monitor.release(objc.take(move done))
+}
+
+@export("leaf_pick")
+pub fn pick_files(raw: u64, action: u64) {
+    provide { App, Kit, Dialog, Messages, Monitor } {
+        let owner = View { raw }
+        let panel = Dialog.open(Dialog.panel())
+        let folder = action == Kit.selector(c"pickFolder")
+        if folder {
+            Dialog.folders(panel,true)
+            Dialog.files(panel,false)
+            Dialog.prompt(panel,caption(c"Add Library"))
+            Dialog.message(panel,caption(c"Include EPUBs and PDFs from this folder and its subfolders. Files stay in place."))
+        } else {
+            let types = Kit.list(Kit.array())
+            Kit.append(types,caption(c"epub"))
+            Kit.append(types,caption(c"pdf"))
+            Dialog.types(panel,types)
+            Dialog.multiple(panel,true)
+        }
+        let job = Kit.map(Kit.dictionary())
+        put_field(job,c"kind",if folder { caption(c"folder") } else { caption(c"files") })
+        show_sheet(owner,panel,job)
+    }
+}
+
+priv fn edit_sheet(owner: View, kind: View, entry: View) needs { App, Kit, Dialog, Messages, Monitor, Shelf } {
+    let job = Kit.map(Kit.dictionary())
+    let alert = Kit.new(Messages.alert())
+    put_field(job,c"kind",kind)
+    put_field(job,c"id",lookup_field(entry,c"id"))
+    if named(kind,c"unlink") {
+        Messages.title(alert,Shelf.concat(Shelf.concat(caption(c"Disconnect "),lookup_field(entry,c"name")),caption(c"?")))
+        Dialog.explain(alert,caption(c"Your files, bookmarks and reading progress stay in place."))
+        let _ = Dialog.button(alert,caption(c"Disconnect"))
+    } else {
+        let rename = named(kind,c"rename")
+        Messages.title(alert,if rename { caption(c"Rename library") } else { caption(c"New Collection") })
+        let field = Kit.create(Kit.alloc(Kit.field()),Frame { x: 0.0, y: 0.0, w: 270.0, h: 26.0 })
+        Shelf.set_text(field,if rename { lookup_field(entry,c"name") } else { caption(c"") })
+        Dialog.accessory(alert,field)
+        put_field(job,c"field",field)
+        let _ = Dialog.button(alert,caption(c"Save"))
+        Dialog.focus(Dialog.window(alert),field)
+        Kit.release(field)
+    }
+    let _ = Dialog.button(alert,caption(c"Cancel"))
+    show_sheet(owner,alert,job)
+    Kit.release(alert)
+}
+
+@export("leaf_new_collection")
+pub fn collection_dialog(raw: u64, action: u64) {
+    provide { App, Kit, Dialog, Messages, Monitor, Shelf } {
+        edit_sheet(View { raw },caption(c"collection"),View { raw: 0 })
+    }
+}
+
+priv fn accept_edit(owner: View, job: View, kind: View) needs { App, Kit, Dialog, Books, Shelf } {
+    let ident = lookup_field(job,c"id")
+    let prefs = preferences(owner)
+    let request = Kit.map(Kit.dictionary())
+    put_field(request,c"id",ident)
+    if named(kind,c"unlink") {
+        if same_value(lookup_field(prefs,c"library"),ident) { choose_library(owner,caption(c"")) }
+    } else {
+        let field = lookup_field(job,c"field")
+        let name = Dialog.trim(Shelf.text(field),Dialog.spaces(Dialog.set()))
+        if Kit.length(name) == 0 { return }
+        if named(kind,c"collection") {
+            let list = Kit.list(Kit.array())
+            let previous = lookup_field(prefs,c"collections")
+            if previous.raw != 0 { Books.append(list,previous) }
+            if !Books.contains(list,name) { Kit.append(list,name) }
+            change_preference(owner,caption(c"collections"),list)
+            select_section(owner,name,0,Shelf.concat(caption(c"#"),name).raw)
+            return
+        }
+        put_field(request,c"name",name)
+    }
+    let args = Kit.list(Kit.array())
+    Kit.append(args,kind)
+    Kit.append(args,Kit.integer(Kit.number(),0))
+    Kit.append(args,request)
+    Dialog.command(owner,args)
+}
+
+@export("leaf_sheet_result")
+pub fn sheet_result(raw: u64, data: u64, result: i64) {
+    provide { App, Kit, Dialog, Books, Shelf, Covers, Backup, Messages } {
+        let owner = View { raw }
+        let job = View { raw: data }
+        let kind = lookup_field(job,c"kind")
+        let sheet = lookup_field(job,c"sheet")
+        if named(kind,c"files") || named(kind,c"folder") {
+            if result == 1 {
+                if named(kind,c"folder") { Dialog.connect(owner,Covers.url(sheet)) }
+                else { Dialog.import_files(owner,View { raw: App.value(Dialog.urls(sheet),caption(c"path")) }) }
+            }
+        } else if named(kind,c"restore") {
+            if result == 1000 {
+                let record = record_for(owner,c"records",lookup_field(job,c"path"))
+                if record.raw != 0 && Backup.restore(lookup_field(job,c"snapshot").raw,record.raw) != 0 {
+                    Messages.save(owner)
+                    present_shelf(owner)
+                }
+            }
+        } else if result == 1000 { accept_edit(owner,job,kind) }
+        Kit.release(job)
+    }
+}
+
+@export("leaf_default")
+pub fn default_reader(raw: u64, action: u64) {
+    provide { App, Kit, Dialog, Books, Monitor } {
+        let owner = View { raw }
+        let files = member(owner,c"paths")
+        for i in 0i64..Kit.count(files) {
+            let file = Kit.at(files,i)
+            if !named(Books.lower(Books.ext(file)),c"epub") { continue }
+            let block = Dialog.callback({ error => Dialog.changed(raw,error) })
+            let bundle = Dialog.bundle_url(App.main_bundle(App.bundle()))
+            Dialog.set_reader(Dialog.shared(Dialog.workspace()),bundle,Books.url(Books.urls(),file),objc.address(block))
+            Monitor.release(objc.take(move block))
+            return
+        }
+        App.send(owner,caption(c"notice"),caption(c"Add an EPUB first."))
+    }
+}
+@export("leaf_default_result")
+pub fn default_result(raw: u64, error: u64) {
+    provide { Kit, Books, Messages } {
+        let result = if error == 0 { caption(c"Leaf is now your default EPUB reader.") }
+            else { Books.description(View { raw: error }) }
+        Messages.deliver(View { raw },Kit.selector(c"notice:"),result,false)
+    }
+}
+@export("leaf_notice")
+pub fn notice(raw: u64, action: u64, value: u64) {
+    provide { App, Kit } { App.send(View { raw },caption(c"notice"),View { raw: value }) }
+}
+
+priv fn option(menu: View, owner: View, title: View, kind: std.ffi.CStr, value: View, tag: View, checked: bool) needs { Kit, Dialog } {
+    let item = Dialog.add(menu,title,Kit.selector(c"performItem:"),caption(c""))
+    let payload = Kit.map(Kit.dictionary())
+    put_field(payload,c"kind",caption(kind))
+    put_field(payload,c"value",value)
+    put_field(payload,c"tag",tag)
+    Kit.target(item,owner)
+    Dialog.bind(item,payload)
+    if checked { Dialog.check(item,1) }
+}
+
+priv fn shelf_options(menu: View, owner: View) needs { Kit, Dialog, Shelf } {
+    let settings = preferences(owner)
+    let order = numeric(lookup_field(settings,c"sort"))
+    let empty = View { raw: 0 }
+    for i in 0i64..3 {
+        let title = if i == 0 { caption(c"Recently opened") } else if i == 1 { caption(c"Title") } else { caption(c"Author") }
+        option(menu,owner,title,c"sort",Kit.integer(Kit.number(),i),empty,order == i)
+    }
+    let titles = numeric(lookup_field(settings,c"labels")) != 0
+    option(menu,owner,if titles { caption(c"Hide titles") } else { caption(c"Show titles") },c"labels",empty,empty,false)
+    option(menu,owner,caption(c"Add Books…"),c"pick",empty,empty,false)
+    option(menu,owner,caption(c"Add Library…"),c"folder",empty,empty,false)
+}
+
+priv fn book_options(menu: View, owner: View, path: View) needs { App, Kit, Dialog, Shelf, Books } {
+    let record = record_for(owner,c"records",path)
+    let empty = View { raw: 0 }
+    let _ = Dialog.add(menu,lookup_field(record,c"title"),0,caption(c""))
+    let remote = numeric(lookup_field(record,c"remote")) != 0
+    let fav = numeric(lookup_field(record,c"fav")) != 0
+    let done = numeric(lookup_field(record,c"percent")) == 100
+    let automatic = numeric(lookup_field(record,c"backup")) != 0
+    option(menu,owner,if remote { caption(c"Download") } else { caption(c"Open") },c"open",path,empty,false)
+    option(menu,owner,if fav { caption(c"Remove from Favorites") } else { caption(c"Add to Favorites") },c"fav",path,empty,false)
+    option(menu,owner,if done { caption(c"Mark as Unread") } else { caption(c"Mark as Finished") },c"finished",path,empty,false)
+    Dialog.append(menu,Dialog.divider(Dialog.item()))
+    option(menu,owner,caption(c"Save position to iCloud Drive"),c"save",path,empty,false)
+    option(menu,owner,caption(c"Restore position from iCloud Drive…"),c"restore",path,empty,false)
+    option(menu,owner,caption(c"Automatically back up this book’s position"),c"backup",path,empty,automatic)
+    Dialog.append(menu,Dialog.divider(Dialog.item()))
+    let tags = lookup_field(record,c"tags")
+    let collections = lookup_field(preferences(owner),c"collections")
+    for i in 0i64..(item_count(collections)+1) {
+        let name = if i == 0 { caption(c"Want to Read") } else { Kit.at(collections,i-1) }
+        let key = if i == 0 { caption(c"@want") } else { Shelf.concat(caption(c"#"),name) }
+        let has = tags.raw != 0 && Books.contains(tags,key)
+        let verb = if has { caption(c"Remove from ") } else { caption(c"Add to ") }
+        option(menu,owner,Shelf.concat(verb,name),c"tag",path,key,false)
+    }
+}
+
+@export("leaf_options")
+pub fn options(raw: u64, action: u64, sender: u64) {
+    provide { App, Kit, Dialog, Shelf, Books, Views } {
+        let owner = View { raw }
+        let button = View { raw: sender }
+        let menu = Kit.new(Dialog.menu())
+        let at = Extent { w: 0.0, h: 0.0 }
+        if action == Kit.selector(c"options:") { shelf_options(menu,owner) }
+        else if action == Kit.selector(c"bookOptions:") {
+            if Kit.book(button) is .Some(book) {
+                book_options(menu,owner,lookup_field(book,c"path"))
+                at = Extent { w: Kit.bounds(button).w-28.0, h: ledge(button)+20.0 }
+            }
+        } else {
+            let libraries = member(owner,c"libraries")
+            let index = Shelf.tag(button)
+            if index < 0 || index >= Kit.count(libraries) { Kit.release(menu); return }
+            let row = Kit.at(libraries,index)
+            let empty = View { raw: 0 }
+            let _ = Dialog.add(menu,lookup_field(row,c"path"),0,caption(c""))
+            option(menu,owner,caption(c"Rename library…"),c"rename",row,empty,false)
+            option(menu,owner,caption(c"Refresh"),c"refresh",row,empty,false)
+            option(menu,owner,caption(c"Disconnect…"),c"unlink",row,empty,false)
+        }
+        let _ = Dialog.popup(menu,0,at,button)
+        Kit.release(menu)
+    }
+}
+
+priv fn book_choice(owner: View, kind: View, path: View, tag: View) needs { App, Kit, Dialog, Shelf, Books, Messages } {
+    let record = record_for(owner,c"records",path)
+    if record.raw == 0 { return }
+    if named(kind,c"open") { App.open(owner,path); return }
+    if named(kind,c"save") { Messages.backup(owner,path,true); return }
+    if named(kind,c"restore") { Dialog.restore(owner,path); return }
+    if named(kind,c"backup") {
+        let enable = numeric(lookup_field(record,c"backup")) == 0
+        put_field(record,c"backup",Messages.boolean(Kit.number(),enable))
+        Messages.save(owner)
+        if enable && lookup_field(record,c"index").raw != 0 { Messages.backup(owner,path,true) }
+        return
+    }
+    if named(kind,c"fav") {
+        put_field(record,c"fav",Messages.boolean(Kit.number(),numeric(lookup_field(record,c"fav")) == 0))
+    } else if named(kind,c"finished") { Messages.finish(record.raw) }
+    else if named(kind,c"tag") {
+        let tags = Kit.list(Kit.array())
+        let old = lookup_field(record,c"tags")
+        if old.raw != 0 { Books.append(tags,old) }
+        if Books.contains(tags,tag) { Books.remove(tags,tag) } else { Kit.append(tags,tag) }
+        put_field(record,c"tags",tags)
+    }
+    Messages.save(owner)
+    present_shelf(owner)
+}
+
+@export("leaf_perform")
+pub fn perform_choice(raw: u64, action: u64, sender: u64) {
+    provide { App, Kit, Dialog, Shelf, Books, Messages, Monitor } {
+        let owner = View { raw }
+        let job = Dialog.payload(View { raw: sender })
+        let kind = lookup_field(job,c"kind")
+        let value = lookup_field(job,c"value")
+        if named(kind,c"sort") || named(kind,c"labels") {
+            let pref = value
+            if named(kind,c"labels") {
+                pref = Messages.boolean(Kit.number(),numeric(lookup_field(preferences(owner),c"labels")) == 0)
+            }
+            change_preference(owner,kind,pref)
+            present_shelf(owner)
+        } else if named(kind,c"pick") { Shelf.pick(owner) }
+        else if named(kind,c"folder") { Shelf.folder(owner) }
+        else if named(kind,c"refresh") { Shelf.scan(owner) }
+        else if named(kind,c"rename") || named(kind,c"unlink") { edit_sheet(owner,kind,value) }
+        else { book_choice(owner,kind,value,lookup_field(job,c"tag")) }
+    }
+}
+
+priv fn dialog_handlers(cls: View) needs { Kit, Views } {
+    bind_view(cls,c"pick",Views.leaf_pick().raw(),c"v@:")
+    bind_view(cls,c"pickFolder",Views.leaf_pick().raw(),c"v@:")
+    bind_view(cls,c"makeDefault",Views.leaf_default().raw(),c"v@:")
+    bind_view(cls,c"notice:",Views.leaf_notice().raw(),c"v@:@")
+    bind_view(cls,c"newCollection",Views.leaf_new_collection().raw(),c"v@:")
+    bind_view(cls,c"options:",Views.leaf_options().raw(),c"v@:@")
+    bind_view(cls,c"libraryOptions:",Views.leaf_options().raw(),c"v@:@")
+    bind_view(cls,c"bookOptions:",Views.leaf_options().raw(),c"v@:@")
+    bind_view(cls,c"performItem:",Views.leaf_perform().raw(),c"v@:@")
+}

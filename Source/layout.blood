@@ -1,0 +1,158 @@
+namespace reader
+
+priv fn fallback(value: View, other: View) -> View {
+    if value.raw == 0 { other } else { value }
+}
+priv fn field_number(row: View, key: std.ffi.CStr, default_value: f64) -> f64 needs { Messages, Kit } {
+    let value = lookup_field(row,key)
+    if value.raw == 0 { default_value } else { Messages.double(value) }
+}
+priv fn translate(article: View, x: f64) needs { Dom, Kit, App } {
+    css(article,c"transform",Kit.join(caption(c"translateX("),units(x,c"px)")))
+}
+
+priv fn render_page(owner: View, column: f64) needs { Kit, App, Messages, Shelf, Dom, Views } {
+    let doc = member(owner,c"document")
+    let total = counter(owner,c"pageCount")
+    let columns = counter(owner,c"columns")
+    let current = counter(owner,c"chapterIndex")
+    let position = pages.snap(column,total.to_f64(),columns.to_f64()).to_i64()
+    set_count(owner,c"position",position)
+    translate(el(doc,c"text"),-position.to_f64()*Messages.double(member(owner,c"stride")))
+    let footer = el(doc,c"pages")
+    Dom.text(footer,caption(c""))
+    for j in 0i64..columns {
+        let label = Dom.create(doc,caption(c"span"))
+        if position+j < total {
+            Dom.text(label,Kit.join(digits(position+j+1),Kit.join(caption(c" / "),digits(total))))
+        }
+        let _ = Dom.append(footer,label)
+    }
+    let count = counter(owner,c"chapterCount")
+    let title = Kit.at(member(owner,c"chapterNames"),current)
+    attr(footer,c"title",Kit.join(title,Kit.join(caption(c" · "),Kit.join(digits(current+1),Kit.join(caption(c" of "),digits(count))))))
+    let a = Kit.map(Kit.dictionary())
+    put_field(a,c"i",Kit.integer(Kit.number(),current))
+    put_field(a,c"f",App.real(Kit.number(),pages.anchor_percent(position.to_f64(),total.to_f64())))
+    let ch = visible_character(owner,position)
+    if ch >= 0 { put_field(a,c"char",Kit.integer(Kit.number(),ch)) }
+    assign(owner,c"lastAnchor",a.raw)
+    let progress_value = pages.progress(position.to_f64(),total.to_f64(),columns.to_f64(),if current == count-1 { 1 } else { 0 })
+    bookmark_state(owner,false)
+    post_event(owner,c"progress",progress_value.to_i64(),a)
+}
+
+priv fn paginate(owner: View, target: View) needs { Kit, App, Messages, Shelf, Dom, Views } {
+    let doc = member(owner,c"document")
+    let reader = el(doc,c"reader")
+    let article = el(doc,c"text")
+    let prefs = member(owner,c"prefs")
+    let mode = fallback(lookup_field(prefs,c"layout"),caption(c"One page"))
+    let width = Dom.width(reader).to_f64()
+    let columns = pages.columns(if named(mode,c"Two pages") { 2 } else if named(mode,c"Auto") && numeric(lookup_field(prefs,c"layoutVersion")) > 0 { 0 } else { 1 },width)
+    let theme = fallback(lookup_field(prefs,c"theme"),caption(c"auto"))
+    attr(reader,c"class",if columns == 2 { Kit.join(theme,caption(c" spread")) } else { theme })
+    css(reader,c"--edge",if columns == 1 { caption(c"max(7vw, calc(50vw - 18em))") } else { caption(c"5vw") })
+    let size = units(field_number(prefs,c"size",18.0),c"px")
+    css(reader,c"font-size",size)
+    css(article,c"font-size",size)
+    css(article,c"font-family",fallback(lookup_field(prefs,c"font"),caption(c"Georgia")))
+    css(article,c"line-height",units(field_number(prefs,c"spacing",1.48),c""))
+    css(article,c"transform",caption(c"none"))
+    let gap = width*0.08
+    let stride = (Dom.width(article).to_f64()+gap)/columns.to_f64()
+    if stride <= 0.0 { return }
+    let total = pages.page_count(Dom.width_all(article).to_f64(),gap,stride)
+    set_count(owner,c"columns",columns.to_i64())
+    set_count(owner,c"pageCount",total.to_i64())
+    assign(owner,c"stride",App.real(Kit.number(),stride).raw)
+    if columns == 2 && total == 2.0 {
+        let length = numeric(lookup_field(member(owner,c"textMap"),c"length"))
+        if length > 0 && char_column(owner,length-1) == 0.0 { set_count(owner,c"pageCount",1) }
+    }
+    render_page(owner,locate_point(owner,target))
+    highlight(owner,target)
+}
+
+priv fn text_index(offsets: View, ch: i64) -> i64 needs { Kit } {
+    let low = 0i64
+    let high = Kit.count(offsets)-1
+    while low < high {
+        let middle = low+(high-low+1)/2
+        if numeric(Kit.at(offsets,middle)) <= ch { low = middle } else { high = middle-1 }
+    }
+    low
+}
+
+// Probe a UTF-16 position without retaining split text nodes. The original
+// node and all offsets remain valid across repeated turns and resizes.
+priv fn char_column(owner: View, ch: i64) -> f64 needs { App, Kit, Dom, Messages } {
+    let map = member(owner,c"textMap")
+    let offsets = lookup_field(map,c"offsets")
+    if offsets.raw == 0 || ch < 0 || ch >= numeric(lookup_field(map,c"length")) { return -1.0 }
+    let index = text_index(offsets,ch)
+    let node = Kit.at(lookup_field(map,c"nodes"),index)
+    let .Some(parent) = Dom.parent(node) else { return -1.0 }
+    let marker = Dom.create(member(owner,c"document"),caption(c"span"))
+    let offset = ch-numeric(Kit.at(offsets,index))
+    let original = Dom.content(node)
+    let after = if offset == 0 { node } else { Dom.split(node,offset.to_u32()) }
+    let _ = Dom.insert(parent,marker,after)
+    let x = Dom.left(marker)
+    let _ = Dom.detach(parent,marker)
+    if offset != 0 {
+        Dom.text(node,original)
+        let _ = Dom.detach(parent,after)
+    }
+    pages.column_at(x.to_f64(),0.0,Messages.double(member(owner,c"stride")))
+}
+priv fn visible_character(owner: View, position: i64) -> i64 needs { App, Kit, Dom, Messages } {
+    let map = member(owner,c"textMap")
+    let length = numeric(lookup_field(map,c"length"))
+    if length == 0 { return -1 }
+    if position == 0 { return 0 }
+    let lo = 0i64
+    let hi = length-1
+    while lo < hi {
+        let mid = lo+(hi-lo)/2
+        if char_column(owner,mid) < position.to_f64() { lo = mid+1 } else { hi = mid }
+    }
+    if char_column(owner,lo) == position.to_f64() { lo } else { -1 }
+}
+priv fn locate_point(owner: View, point: View) -> f64 needs { Kit, Dom, Messages, App } {
+    let total = counter(owner,c"pageCount").to_f64()
+    if numeric(lookup_field(point,c"end")) != 0 { return total-1.0 }
+    let fragment = lookup_field(point,c"id")
+    if fragment.raw != 0 {
+        let article = el(member(owner,c"document"),c"text")
+        let list = Dom.query(article,caption(c"[data-link]"))
+        for i in 0u32..Dom.size(list) {
+            let element = Dom.item(list,i)
+            if Dom.get(element,caption(c"data-link")) is .Some(id) {
+                if Kit.equal(id,fragment) { return pages.column_at(Dom.left(element).to_f64(),0.0,Messages.double(member(owner,c"stride"))) }
+            }
+        }
+    }
+    let ch = lookup_field(point,c"char")
+    if ch.raw != 0 {
+        let result = char_column(owner,numeric(ch))
+        if result >= 0.0 { return result }
+    }
+    pages.from_percent(total,field_number(point,c"f",0.0))
+}
+priv fn highlight(owner: View, point: View) needs { Dom, Kit, App } {
+    let term = lookup_field(point,c"term")
+    if term.raw == 0 || Kit.length(term) == 0 { return }
+    let map = member(owner,c"textMap")
+    let offsets = lookup_field(map,c"offsets")
+    let list = lookup_field(map,c"nodes")
+    let start = numeric(lookup_field(point,c"char"))
+    let finish = start+Kit.length(term)
+    if start < 0 || finish > numeric(lookup_field(map,c"length")) { return }
+    let a = text_index(offsets,start)
+    let b = text_index(offsets,finish)
+    let range = Dom.range(member(owner,c"document"))
+    Dom.start(range,Kit.at(list,a),(start-numeric(Kit.at(offsets,a))).to_i32())
+    Dom.end(range,Kit.at(list,b),(finish-numeric(Kit.at(offsets,b))).to_i32())
+    Dom.select(member(owner,c"web"),range,1)
+}

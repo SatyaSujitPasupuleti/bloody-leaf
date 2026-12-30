@@ -1,0 +1,52 @@
+namespace pages
+
+test "fractional column metrics and exact end anchor" {
+    assert page_count(940.0, 60.0, 500.0) == 2.0
+    assert page_count(1.0, 0.0, 500.0) == 1.0
+    assert column_at(599.1, 100.0, 500.0) == 1.0
+    assert column_at(598.9, 100.0, 500.0) == 0.0
+    assert from_percent(8.0, 100.0) == 7.0
+    assert snap(-2.0, 8.0, 2.0) == 0.0
+    assert progress(6.0, 8.0, 2.0, 0) == 75.0
+}
+
+test "curl endpoints and spine clipping" {
+    assert ease(0.0) == 0.0 && ease(1.0) == 1.0
+    assert settle(0.75, -0.75, 1.0) == 0.0
+    assert settle(0.25, 0.75, 1.0) == 1.0
+    assert duration(-0.5, -1.0) < duration(-0.5, 1.0)
+    assert crease(500.0, 250.0, 90.0, 55.0, 0.5, 1.0) == 500.0
+}
+
+// Sample the complete motion in both directions. Advance the reference
+// sine by rotation to keep it independent of the renderer's vertex table.
+test "5252 fold samples preserve both clipping paths" {
+    for spread in 0i32..2 {
+        for reverse in 0i32..2 {
+            let dir = if reverse == 0 { 1 } else { -1 }
+            let lift = 0.0
+            let cosine = 1.0
+            for step in 0i32..101 {
+                let p = step.to_f64()/100.0
+                let frame = fold_frame(860.0,640.0,p,lift,dir,spread)
+                let sine = 0.0
+                let c = 1.0
+                for k in 0u64..13 {
+                    let v = k.to_f64()/12.0
+                    let x = frame.axis + frame.radius*0.26*sine + frame.tilt*(0.5-v)
+                    let front = frame.origin + dir.to_f64()*std.num.max(frame.spine,x)
+                    let back = if spread == 1 { 430.0 } else { front }
+                    assert (frame.points[k*3]-front).abs() < 0.00000001
+                    assert (frame.points[k*3+1]-back).abs() < 0.00000001
+                    assert frame.points[k*3+2] == v*640.0
+                    let next = sine*0.9659258262890683 + c*0.25881904510252074
+                    c = c*0.9659258262890683 - sine*0.25881904510252074
+                    sine = next
+                }
+                let next = lift*0.9995065603657316 + cosine*0.03141075907812829
+                cosine = cosine*0.9995065603657316 - lift*0.03141075907812829
+                lift = next
+            }
+        }
+    }
+}

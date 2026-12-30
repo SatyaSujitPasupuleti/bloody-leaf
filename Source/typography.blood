@@ -1,0 +1,184 @@
+namespace reader
+
+// Publisher documents are parsed separately. Only allowlisted nodes and
+// properties cross into the local, script-disabled reader document.
+priv extern service Type {
+    @objc("implementation") fn implementation(doc: View) -> View
+    @objc("createHTMLDocument:") fn blank(implementation: View, title: View) -> View
+    @objc("body") fn body(doc: View) -> View
+    @objc("sheet") fn sheet(style: View) -> Option<View>
+    @objc("cssRules") fn rules(sheet: View) -> View
+    @objc("type") fn rule_type(rule: View) -> u16
+    @objc("selectorText") fn selector(rule: View) -> View
+    @objc("substringToIndex:") fn prefix(text: View, n: i64) -> View
+    @objc("initWithXMLString:options:error:") fn parse(obj: View, text: View, options: u64, error: u64) -> Option<View>
+    @objc("rootElement") fn root(doc: View) -> Option<View>
+    @objc("kind") fn kind(node: View) -> u64
+    @objc("localName") fn tag(node: View) -> Option<View>
+    @objc("lowercaseString") fn lower(text: View) -> View
+    @objc("childCount") fn count(node: View) -> i64
+    @objc("childAtIndex:") fn child(node: View, index: i64) -> View
+    @objc("createTextNode:") fn text(doc: View, data: View) -> View
+    @objc("setCssText:") fn parse_style(style: View, data: View)
+    @objc("getPropertyValue:") fn property(style: View, name: View) -> Option<View>
+    @objc("componentsSeparatedByString:") fn split(text: View, delimiter: View) -> View
+}
+
+priv fn attribute_value(node: View, key: std.ffi.CStr) -> View needs { Xml } {
+    View { raw: xml_value(xml_attribute(Node { raw: node.raw },literal(key))).raw }
+}
+priv fn apply_declarations(style: View, target: View, initial: bool, from_sheet: bool) needs { Kit, Dom, Type, Indexer, Messages } {
+        let keys = Type.split(caption(c"font-style font-weight text-align text-indent font-variant vertical-align text-decoration-line white-space margin-top margin-bottom padding-left padding-right letter-spacing break-before break-after"),caption(c" "))
+        for i in 0i64..Kit.count(keys) {
+            let key = Kit.at(keys,i)
+            let .Some(value) = Type.property(style,key) else { continue }
+            let kind = if i >= 13 { 1 } else if i == 3 || (i >= 8 && i <= 11) { 2 } else { 0 }
+            let first = if i == 13 && initial { 1 } else { 0 }
+            if from_sheet && pages.style_allowed(Indexer.utf8(Type.lower(value)).to_str() ?? "",1) == 0 { continue }
+            let rule = pages.publisher_style(Indexer.utf8(Type.lower(value)).to_str() ?? "",kind,first,Messages.double(value))
+            if rule != 0 {
+                Dom.set(Dom.style(target),key,if rule == 2 { caption(c"column") } else { value },caption(c""))
+            }
+        }
+}
+
+// Match selectors only against a detached chapter tree. Never install
+// publisher stylesheets in the reader document or expose its controls.
+priv fn publisher_css(doc: View, chapter: View, css_text: View) needs { Kit, Dom, Type, Indexer, Messages } {
+    if Kit.length(css_text) == 0 { return }
+    let inert = Type.blank(Type.implementation(doc),caption(c""))
+    let element = Dom.create(inert,caption(c"style"))
+    Dom.text(element,css_text)
+    let _ = Dom.append(Type.body(inert),element)
+    let .Some(sheet) = Type.sheet(element) else { return }
+    let rules = Type.rules(sheet)
+    let count = Dom.size(rules)
+    for i in 0u32..count {
+        if i >= 700 { break }
+        let rule = Dom.item(rules,i)
+        if Type.rule_type(rule) != 1 { continue }
+        let selector = Type.selector(rule)
+        if pages.selector_allowed(Indexer.utf8(selector).to_str() ?? "") == 0 { continue }
+        let matches = Dom.query(chapter,selector)
+        let style = Dom.style(rule)
+        for j in 0u32..Dom.size(matches) {
+            let node = Dom.item(matches,j)
+            apply_declarations(style,node,Dom.has(node,caption(c"data-before")),true)
+        }
+    }
+}
+priv fn set_typography(doc: View, target: View, source: View) needs { Kit, Dom, Type, Indexer, Xml, Messages } {
+    let inline_css = attribute_value(source,c"style")
+    if inline_css.raw != 0 {
+        let style = Dom.style(Dom.create(doc,caption(c"span")))
+        Type.parse_style(style,inline_css)
+        apply_declarations(style,target,Dom.has(target,caption(c"data-before")),false)
+    }
+    let class_name = attribute_value(source,c"class")
+    let flags = if class_name.raw == 0 { 0 } else { pages.class_style(Indexer.utf8(Type.lower(class_name)).to_str() ?? "") }
+    let align = attribute_value(source,c"align")
+    if (flags & 1) != 0 || (align.raw != 0 && named(align,c"center")) { css(target,c"text-align",caption(c"center")) }
+    if (flags & 2) != 0 { css(target,c"text-align",caption(c"right")) }
+    if (flags & 4) != 0 { css(target,c"text-indent",caption(c"0")) }
+    if (flags & 8) != 0 { css(target,c"font-variant",caption(c"small-caps")) }
+    if (flags & 16) != 0 { css(target,c"white-space",caption(c"pre-line")) }
+}
+priv fn copy_node(doc: View, source: View, parent: View, targets: View, sources: View, nodes_list: View, offsets: View, start: i64, depth: i64) -> i64 needs { Kit, Dom, Type, Indexer, Xml, Messages } {
+    if depth > 256 { return start }
+    let kind = Type.kind(source)
+    if kind == 7 {
+        let text = Dom.string(source)
+        if Kit.length(text) == 0 { return start }
+        let leaf = Type.text(doc,text)
+        Kit.append(nodes_list,leaf)
+        Kit.append(offsets,Kit.integer(Kit.number(),start))
+        let _ = Dom.append(parent,leaf)
+        return start + Kit.length(text)
+    }
+    if kind != 2 { return start }
+    let .Some(name) = Type.tag(source) else { return start }
+    let tag = Type.lower(name)
+    let policy = pages.tag_policy(Indexer.utf8(tag).to_str() ?? "")
+    if policy == 0 { return start }
+    let image = attribute_value(source,c"picture")
+    if image.raw != 0 {
+        let picture = Dom.create(doc,caption(c"img"))
+        attr(picture,c"src",Kit.join(caption(c"data:image/jpeg;base64,"),image))
+        let alt = attribute_value(source,c"alt")
+        if alt.raw != 0 { attr(picture,c"alt",alt) }
+        let _ = Dom.append(parent,picture)
+        return start
+    }
+    let child = Dom.create(doc,if policy == 2 { tag } else { caption(c"span") })
+    let id = attribute_value(source,c"id")
+    if id.raw != 0 { attr(child,c"data-link",id); attr(child,c"id",id) }
+    let cls = attribute_value(source,c"class")
+    if cls.raw != 0 { attr(child,c"class",cls) }
+    if Kit.count(offsets) == 0 { attr(child,c"data-before",caption(c"")) }
+    let lang = attribute_value(source,c"lang")
+    if lang.raw != 0 { attr(child,c"lang",lang) }
+    if named(tag,c"a") {
+        let link = attribute_value(source,c"href")
+        if link.raw != 0 { attr(child,c"data-href",link); attr(child,c"tabindex",caption(c"0")) }
+    }
+    Kit.append(targets,child)
+    Kit.append(sources,source)
+    let cursor = start
+    for i in 0i64..Type.count(source) {
+        cursor = copy_node(doc,Type.child(source,i),child,targets,sources,nodes_list,offsets,cursor,depth+1)
+    }
+    let _ = Dom.append(parent,child)
+    cursor
+}
+
+priv fn typeset(doc: View, article: View, data: View) -> View needs { Kit, Dom, Type, Indexer, Xml, Messages } {
+    let info = Kit.map(Kit.dictionary())
+    let html = lookup_field(data,c"html")
+    let cls = Kit.lookup(c"NSXMLDocument")
+    let parsed = Type.parse(Kit.alloc(cls),html,524288,0)
+    if parsed is .None { parsed = Type.parse(Kit.alloc(cls),html,524288+512,0) }
+    let .Some(xml) = parsed else { Dom.text(article,html); return info }
+    defer Kit.release(xml)
+    let body = xml_first(nodes(Node { raw: xml.raw },c"//*[local-name()='body']"))
+    let root = View { raw: body.raw }
+    if root.raw == 0 {
+        let .Some(element) = Type.root(xml) else { Dom.text(article,html); return info }
+        root = element
+    }
+    let list = Kit.list(Kit.array())
+    let offsets = Kit.list(Kit.array())
+    let tree = Dom.create(doc,caption(c"div"))
+    let targets = Kit.list(Kit.array())
+    let sources = Kit.list(Kit.array())
+    Dom.text(article,caption(c""))
+    let cursor = 0i64
+    for i in 0i64..Type.count(root) {
+        cursor = copy_node(doc,Type.child(root,i),tree,targets,sources,list,offsets,cursor,0)
+    }
+    let styles = fallback(lookup_field(data,c"css"),caption(c""))
+    let embedded = nodes(Node { raw: xml.raw },c"//*[local-name()='style']")
+    for i in 0i64..xml_count(embedded) {
+        if Kit.length(styles) >= 600000 { break }
+        let text = xml_value(Xml.at(embedded,i))
+        if text.raw != 0 { styles = Kit.join(Kit.join(styles,caption(c"\n")),View { raw: text.raw }) }
+    }
+    publisher_css(doc,tree,if Kit.length(styles)>600000 { Type.prefix(styles,600000) } else { styles })
+    for i in 0i64..Kit.count(targets) {
+        let target = Kit.at(targets,i)
+        set_typography(doc,target,Kit.at(sources,i))
+        Dom.remove(target,caption(c"class"))
+        Dom.remove(target,caption(c"id"))
+        Dom.remove(target,caption(c"data-before"))
+    }
+    let lang = if Type.root(xml) is .Some(base) { attribute_value(base,c"lang") } else { View { raw: 0 } }
+    attr(article,c"lang",fallback(lang,caption(c"en")))
+    attr(article,c"dir",fallback(attribute_value(root,c"dir"),caption(c"auto")))
+    let children = Dom.children(tree)
+    while Dom.size(children) > 0 {
+        let _ = Dom.append(article,Dom.item(children,0))
+    }
+    put_field(info,c"nodes",list)
+    put_field(info,c"offsets",offsets)
+    put_field(info,c"length",Kit.integer(Kit.number(),cursor))
+    info
+}

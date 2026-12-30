@@ -1,0 +1,55 @@
+namespace reader
+
+@repr(transparent) @derive(Copy) priv struct MenuObject { priv raw: u64 }
+
+priv extern service Menu {
+    @objc_class("NSMenu") fn menu_class() -> MenuObject
+    @objc_class("NSString") fn string_class() -> MenuObject
+    @objc("stringWithUTF8String:") fn text(cls: MenuObject, value: std.ffi.CStr) -> MenuObject
+    @objc("new") fn create(cls: MenuObject) -> MenuObject
+    @objc("release") fn release(menu: MenuObject)
+    @objc("setMainMenu:") fn set_bar(app: MenuObject, menu: MenuObject)
+    @objc("setTitle:") fn title(menu: MenuObject, text: MenuObject)
+    @objc("setSubmenu:") fn submenu(item: MenuObject, menu: MenuObject)
+    @objc("setTarget:") fn target(item: MenuObject, owner: MenuObject)
+    @objc("addItemWithTitle:action:keyEquivalent:") fn add(menu: MenuObject, text: MenuObject, action: u64, key: MenuObject) -> MenuObject
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+}
+
+priv fn label(value: std.ffi.CStr) -> MenuObject needs { Menu } {
+    Menu.text(Menu.string_class(), value)
+}
+
+priv fn section(bar: MenuObject, name: std.ffi.CStr) -> MenuObject needs { Menu } {
+    let title = label(name)
+    let item = Menu.add(bar, title, 0, label(c""))
+    let child = Menu.create(Menu.menu_class())
+    Menu.title(child, title)
+    Menu.submenu(item, child)
+    Menu.release(child)
+    child
+}
+
+priv fn command(menu: MenuObject, title: std.ffi.CStr, action: std.ffi.CStr, key: std.ffi.CStr, target: u64) needs { Menu } {
+    let item = Menu.add(menu, label(title), Menu.selector(action), label(key))
+    if target != 0 { Menu.target(item, MenuObject { raw: target }) }
+}
+
+@export("leaf_menu")
+pub fn install_menu(app: u64, owner: u64) {
+    provide { Menu } {
+        let bar = Menu.create(Menu.menu_class())
+        Menu.set_bar(MenuObject { raw: app }, bar)
+        let main = section(bar, c"Leaf")
+        command(main, c"Add Library Folder…", c"pickFolder", c"l", owner)
+        command(main, c"Open…", c"pick", c"o", owner)
+        command(main, c"Make Leaf Default for EPUBs…", c"makeDefault", c"", owner)
+        command(main, c"Quit Leaf", c"terminate:", c"q", 0)
+        let edit = section(bar, c"Edit")
+        command(edit, c"Copy", c"copy:", c"c", 0)
+        command(edit, c"Paste", c"paste:", c"v", 0)
+        command(edit, c"Cut", c"cut:", c"x", 0)
+        command(edit, c"Select All", c"selectAll:", c"a", 0)
+        Menu.release(bar)
+    }
+}

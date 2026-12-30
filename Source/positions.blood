@@ -1,0 +1,214 @@
+namespace reader
+
+@repr(transparent) @derive(Copy) priv struct Record { priv raw: u64 }
+priv extern service Position {
+    @objc("longLongValue") fn long_value(n: Record) -> i64
+    @objc("numberWithLongLong:") fn long_number(cls: Record, n: i64) -> Record
+    @objc("objectAtIndex:") fn at(list: Record, index: i64) -> Record
+    @objc("removeObjectForKey:") fn remove(data: Record, key: Record)
+    @objc("intValue") fn int_value(value: Record) -> i32
+    @objc_class("NSString") fn string() -> Record
+    @objc_class("NSDictionary") fn dictionary() -> Record
+    @objc_class("NSNumber") fn number() -> Record
+    @objc("stringWithUTF8String:") fn text(cls: Record, name: std.ffi.CStr) -> Record
+    @objc("objectForKey:") fn get(data: Record, key: Record) -> Option<Record>
+    @objc("setObject:forKey:") fn put(data: Record, value: Record, key: Record)
+    @objc("isKindOfClass:") fn kind(value: Record, cls: Record) -> bool
+    @objc("isEqual:") fn equal(a: Record, b: Record) -> bool
+    @objc("doubleValue") fn value(boxed: Record) -> f64
+    @objc("count") fn count(data: Record) -> i64
+    @objc("numberWithInt:") fn integer(cls: Record, n: i32) -> Record
+    @objc("numberWithDouble:") fn real(cls: Record, n: f64) -> Record
+}
+
+priv fn position_key(name: std.ffi.CStr) -> Record needs { Position } {
+    Position.text(Position.string(), name)
+}
+
+priv fn copy_position(data: Record, out: Record, name: std.ffi.CStr) needs { Position } {
+    let key = position_key(name)
+    if Position.get(data, key) is .Some(value) { Position.put(out, value, key) }
+}
+
+// Only portable coordinates leave the local library.
+@export("leaf_snapshot")
+pub fn snapshot(source: u64, destination: u64, now: f64) {
+    provide { Position } {
+        let data = Record { raw: source }
+        let out = Record { raw: destination }
+        Position.put(out, Position.integer(Position.number(), 1), position_key(c"version"))
+        Position.put(out, Position.real(Position.number(), now), position_key(c"time"))
+        copy_position(data, out, c"index")
+        copy_position(data, out, c"offset")
+        copy_position(data, out, c"percent")
+        copy_position(data, out, c"anchor")
+    }
+}
+
+priv fn coordinate(data: Record, name: std.ffi.CStr, limit: f64, optional: bool) -> bool needs { Position } {
+    if Position.get(data, position_key(name)) is .Some(v) {
+        if !Position.kind(v, Position.number()) { return false }
+        let n = Position.value(v)
+        n >= 0.0 && n <= limit
+    } else { optional }
+}
+
+priv fn valid_record(data: Record) -> bool needs { Position } {
+    let max: f64 = 1.7976931348623157e308
+    if !Position.kind(data, Position.dictionary()) { return false }
+    if !coordinate(data, c"version", 1.0, false) { return false }
+    if Position.get(data, position_key(c"version")) is .Some(v) {
+        if Position.value(v) != 1.0 { return false }
+    }
+    if !coordinate(data, c"time", max, false) || !coordinate(data, c"index", 1000000.0, false) { return false }
+    if !coordinate(data, c"percent", 100.0, false) || !coordinate(data, c"offset", 100.0, true) { return false }
+    if Position.get(data, position_key(c"anchor")) is .Some(anchor) {
+        if !Position.kind(anchor, Position.dictionary()) { return false }
+        if !coordinate(anchor, c"i", max, false) { return false }
+        if !coordinate(anchor, c"char", max, true) || !coordinate(anchor, c"f", max, true) { return false }
+        let fields = 1i64
+        if Position.get(anchor, position_key(c"char")) is .Some(_) { fields = fields + 1 }
+        if Position.get(anchor, position_key(c"f")) is .Some(_) { fields = fields + 1 }
+        if Position.count(anchor) != fields { return false }
+        if Position.get(anchor, position_key(c"i")) is .Some(i) {
+            if Position.get(data, position_key(c"index")) is .Some(index) { return Position.equal(i, index) }
+        }
+        return false
+    }
+    true
+}
+
+@export("leaf_valid_position")
+pub fn valid_position(source: u64) -> i64 {
+    provide { Position } {
+        if source != 0 && valid_record(Record { raw: source }) { 1 } else { 0 }
+    }
+}
+
+// A backup can omit offset or anchor. Clear the old values on restore.
+@export("leaf_restore")
+pub fn restore(source: u64, destination: u64) -> i64 {
+    provide { Position } {
+        let data = Record { raw: source }
+        let out = Record { raw: destination }
+        if source == 0 || destination == 0 || !valid_record(data) { return 0 }
+        Position.remove(out, position_key(c"offset"))
+        Position.remove(out, position_key(c"anchor"))
+        copy_position(data, out, c"index")
+        copy_position(data, out, c"offset")
+        copy_position(data, out, c"percent")
+        copy_position(data, out, c"anchor")
+        if Position.get(data, position_key(c"time")) is .Some(t) {
+            Position.put(out, t, position_key(c"date"))
+        }
+        1
+    }
+}
+
+// Both directions use the same allowlist. The renderer cannot overwrite
+// library paths, selected folders, or collection metadata.
+@export("leaf_reader_preferences")
+pub fn reader_preferences(source: u64, destination: u64) {
+    provide { Position } {
+        if source == 0 || destination == 0 { return }
+        let data = Record { raw: source }
+        let out = Record { raw: destination }
+        if !Position.kind(data, Position.dictionary()) { return }
+        copy_position(data, out, c"layout")
+        copy_position(data, out, c"layoutVersion")
+        copy_position(data, out, c"theme")
+        copy_position(data, out, c"size")
+        copy_position(data, out, c"font")
+        copy_position(data, out, c"spacing")
+        copy_position(data, out, c"curl")
+    }
+}
+
+@export("leaf_finished")
+pub fn toggle_finished(destination: u64) {
+    provide { Position } {
+        if destination == 0 { return }
+        let out = Record { raw: destination }
+        let key = position_key(c"percent")
+        let percent = 100i32
+        if Position.get(out, key) is .Some(v) {
+            if Position.int_value(v) == 100 { percent = 0 }
+        }
+        Position.put(out, Position.integer(Position.number(), percent), key)
+        let zero = Position.integer(Position.number(), 0)
+        Position.put(out, zero, position_key(c"index"))
+        Position.put(out, zero, position_key(c"offset"))
+        Position.remove(out, position_key(c"anchor"))
+    }
+}
+
+// Keep legacy single bookmarks readable alongside the multiple-mark format.
+@export("leaf_bookmark")
+pub fn bookmark(destination: u64, restore_saved: i64) -> i64 {
+    provide { Position } {
+        if destination == 0 { return -1 }
+        let record = Record { raw: destination }
+        let index = position_key(c"index")
+        let offset = position_key(c"offset")
+        let mark = position_key(c"mark")
+        let saved = position_key(c"markedOffset")
+        if restore_saved != 0 {
+            if Position.get(record, mark) is .Some(page) {
+                Position.put(record, page, index)
+                if Position.get(record, saved) is .Some(value) { Position.put(record, value, offset) }
+                else { Position.remove(record, offset) }
+                return Position.long_value(page)
+            }
+            return -1
+        }
+        let zero = Position.integer(Position.number(), 0)
+        let page = if Position.get(record, index) is .Some(i) { i } else { zero }
+        let fraction = if Position.get(record, offset) is .Some(f) { f } else { zero }
+        Position.put(record, page, mark)
+        Position.put(record, fraction, saved)
+        Position.long_value(page)
+    }
+}
+
+// WebKit can deliver delayed messages after a chapter change. Check the
+// anchor and the cumulative spine weights before touching the saved state.
+@export("leaf_record_progress")
+pub fn record_progress(destination: u64, anchor: u64, offset: u64, spine: u64, index: i64) -> i64 {
+    provide { Position } {
+        if destination == 0 || anchor == 0 || offset == 0 || spine == 0 || index < 0 { return 0 }
+        let record = Record { raw: destination }
+        let point = Record { raw: anchor }
+        let fraction = Record { raw: offset }
+        let weights = Record { raw: spine }
+        let count = Position.count(weights)
+        if index >= count - 1 || !Position.kind(point, Position.dictionary()) || !Position.kind(fraction, Position.number()) { return 0 }
+        if Position.get(point, position_key(c"i")) is .Some(page) {
+            if !Position.kind(page, Position.number()) || Position.long_value(page) != index { return 0 }
+        } else { return 0 }
+        let before = Position.long_value(Position.at(weights, index))
+        let after = Position.long_value(Position.at(weights, index + 1))
+        let total = Position.long_value(Position.at(weights, count - 1))
+        let percent = leafcore.weighted(before, after - before, Position.long_value(fraction), total)
+        Position.put(record, point, position_key(c"anchor"))
+        Position.put(record, fraction, position_key(c"offset"))
+        Position.put(record, Position.long_number(Position.number(), percent), position_key(c"percent"))
+        1
+    }
+}
+
+// The web view only receives fields needed to resume the current edition.
+@export("leaf_reading_state")
+pub fn reading_state(source: u64, output: u64) {
+    provide { Position } {
+        if source == 0 || output == 0 { return }
+        let record = Record { raw: source }
+        let state = Record { raw: output }
+        copy_position(record, state, c"title")
+        copy_position(record, state, c"index")
+        copy_position(record, state, c"anchor")
+        copy_position(record, state, c"offset")
+        copy_position(record, state, c"mark")
+        copy_position(record, state, c"markedOffset")
+        copy_position(record, state, c"marks")
+    }
+}

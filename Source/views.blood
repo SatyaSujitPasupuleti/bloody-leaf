@@ -1,0 +1,295 @@
+namespace reader
+
+// Classes registered once on the main thread, before constructing the shelf.
+// Associated values follow the lifetime of each AppKit view, including when
+// the library grid reuses a button for a different book.
+@repr(C) priv struct SuperView { receiver: u64, parent: u64 }
+priv extern service Views {
+    @c_symbol("leaf_reader_event") fn leaf_reader_event() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_reader_timeout") fn leaf_reader_timeout() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_fold_tick") fn leaf_fold_tick() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_dom_loaded") fn leaf_dom_loaded() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    @c_symbol("leaf_defaults") fn leaf_defaults() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("leaf_launch") fn leaf_launch() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_measure_book") fn leaf_measure_book() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_sources") fn leaf_sources() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("leaf_backup") fn leaf_backup() -> std.ffi.CFn<fn(u64, u64, u64, bool) -> ()>
+    @c_symbol("leaf_position_io") fn leaf_position_io() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_position_ready") fn leaf_position_ready() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_restore_request") fn leaf_restore_request() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_default") fn leaf_default() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_new_collection") fn leaf_new_collection() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_notice") fn leaf_notice() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_options") fn leaf_options() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_perform") fn leaf_perform() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_pick") fn leaf_pick() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_add_library") fn leaf_add_library() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_book_action") fn leaf_book_action() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_choose") fn leaf_choose() -> std.ffi.CFn<fn(u64, u64, u64, i64, u64) -> ()>
+    @c_symbol("leaf_cleanup") fn leaf_cleanup() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_click") fn leaf_click() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_close_window") fn leaf_close_window() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_command") fn leaf_command() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_context") fn leaf_context() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_cursor") fn leaf_cursor() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_drop_candidate") fn leaf_drop_candidate() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_exit") fn leaf_exit() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_files") fn leaf_files() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    @c_symbol("leaf_flipped") fn leaf_flipped() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("leaf_folder_ready") fn leaf_folder_ready() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_hover") fn leaf_hover() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_idle") fn leaf_idle() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_import") fn leaf_import() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_index_book") fn leaf_index_book() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_index_ready") fn leaf_index_ready() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_index_update") fn leaf_index_update() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_labels") fn leaf_labels() -> std.ffi.CFn<fn(u64, u64) -> bool>
+    @c_symbol("leaf_ledge") fn leaf_ledge() -> std.ffi.CFn<fn(u64, u64) -> f64>
+    @c_symbol("leaf_no") fn leaf_no() -> std.ffi.CFn<fn(u64, u64, u64) -> bool>
+    @c_symbol("leaf_open_book") fn leaf_open_book() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_paint_tile") fn leaf_paint_tile() -> std.ffi.CFn<fn(u64, u64, move Frame) -> ()>
+    @c_symbol("leaf_paint_wood") fn leaf_paint_wood() -> std.ffi.CFn<fn(u64, u64, move Frame) -> ()>
+    @c_symbol("leaf_parse_book") fn leaf_parse_book() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_parsed") fn leaf_parsed() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_pdf_moved") fn leaf_pdf_moved() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_predict") fn leaf_predict() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_pressure_changed") fn leaf_pressure_changed() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_preview") fn leaf_preview() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_property") fn leaf_property() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    @c_symbol("leaf_publish_search") fn leaf_publish_search() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_read_folder") fn leaf_read_folder() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_relayout") fn leaf_relayout() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_reopen") fn leaf_reopen() -> std.ffi.CFn<fn(u64, u64, u64, bool) -> bool>
+    @c_symbol("leaf_save_records") fn leaf_save_records() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_scan") fn leaf_scan() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_search_book") fn leaf_search_book() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_select_library") fn leaf_select_library() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_send") fn leaf_send() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    @c_symbol("leaf_set_art") fn leaf_set_art() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_set_book") fn leaf_set_book() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_set_pref") fn leaf_set_pref() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    @c_symbol("leaf_show") fn leaf_show() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_show_chapter") fn leaf_show_chapter() -> std.ffi.CFn<fn(u64, u64, i64, u64) -> ()>
+    @c_symbol("leaf_side_click") fn leaf_side_click() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("leaf_toggle") fn leaf_toggle() -> std.ffi.CFn<fn(u64, u64, bool) -> ()>
+    @c_symbol("leaf_track") fn leaf_track() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    @c_symbol("leaf_warm") fn leaf_warm() -> std.ffi.CFn<fn(u64, u64) -> ()>
+    fn allocate(parent: View, name: std.ffi.CStr, bytes: u64) -> View = "objc_allocateClassPair"
+    fn register(cls: View) = "objc_registerClassPair"
+    fn method(cls: View, action: u64, implementation: u64, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn symbol(lib: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn associated(view: u64, key: u64) -> u64 = "objc_getAssociatedObject"
+    fn associate(view: u64, key: u64, value: u64, policy: u64) = "objc_setAssociatedObject"
+    fn parent(receiver: SuperView, action: u64, event: u64) = "objc_msgSendSuper"
+    @objc_class("NSView") fn view() -> View
+    @objc_class("NSCursor") fn cursor() -> View
+    @objc_class("NSTrackingArea") fn tracking() -> View
+    @objc("pointingHandCursor") fn hand(cls: View) -> View
+    @objc("addCursorRect:cursor:") fn cursor_rect(view: View, move area: Frame, cursor: View)
+    @objc("initWithRect:options:owner:userInfo:") fn track(obj: View, move area: Frame, mask: u64, owner: View, info: u64) -> View
+    @objc("addTrackingArea:") fn add(view: View, area: View)
+    @objc("removeTrackingArea:") fn remove(view: View, area: View)
+    @objc("performSelector:withObject:afterDelay:") fn schedule(view: View, action: u64, arg: u64, delay: f64)
+    @objc("cancelPreviousPerformRequestsWithTarget:selector:object:") fn cancel(cls: View, view: View, action: u64, arg: u64)
+    @objc("target") fn target(tile: View) -> Option<View>
+    @objc("window") fn window(tile: View) -> Option<View>
+    @objc("isKeyWindow") fn key(window: View) -> bool
+    @objc("sendAction:to:") fn send(tile: View, action: u64, target: View) -> bool
+    @objc("locationInWindow") fn location(event: View) -> Extent
+    @objc("convertPoint:fromView:") fn convert(tile: View, move pt: Extent, view: u64) -> Extent
+    @objc("effectiveAppearance") fn appearance(tile: View) -> View
+    @objc("bestMatchFromAppearancesWithNames:") fn best(appearance: View, names: View) -> Option<View>
+    @objc("doubleValue") fn weight(obj: View) -> f64
+    fn covers() -> u64 = "leaf_art_directory"
+    fn cache() -> u64 = "leaf_art_cache"
+    fn load(tile: u64, cache: u64, root: u64, file: u64) = "leaf_load_art"
+    fn draw(record: u64, art: u64, w: f64, h: f64, hover: i64, dark: i64, labels: i64, font: u64, color: u64, style: u64, weight: f64) = "leaf_draw_jacket"
+    fn wood(x: f64, y: f64, width: f64, height: f64, dark: i64, rail: i64) = "leaf_draw_wood"
+}
+
+priv fn bind_view(cls: View, name: std.ffi.CStr, imp: u64, encoding: std.ffi.CStr) needs { Views, Kit } {
+    assert imp != 0
+    let added = Views.method(cls, Kit.selector(name), imp, encoding)
+    assert added
+}
+
+@export("leaf_register_views")
+pub fn register_views(attributes: u64) {
+    provide { Views, Kit } {
+        let grid = Views.allocate(Views.view(), c"Flipped", 0)
+        bind_view(grid,c"isFlipped",Views.leaf_flipped().raw(),c"B@:")
+        Views.register(grid)
+        let wood = Views.allocate(grid,c"Wood",0)
+        bind_view(wood,c"drawRect:",Views.leaf_paint_wood().raw(),c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+        bind_view(wood,c"setRail:",Views.leaf_toggle().raw(),c"v@:B")
+        Views.register(wood)
+        let tile = Views.allocate(Kit.button(), c"Jacket", 0)
+        bind_view(tile,c"isFlipped",Views.leaf_flipped().raw(),c"B@:")
+        bind_view(tile,c"book",Views.leaf_property().raw(),c"@@:")
+        bind_view(tile,c"art",Views.leaf_property().raw(),c"@@:")
+        bind_view(tile,c"setBook:",Views.leaf_set_book().raw(),c"v@:@")
+        bind_view(tile,c"setArt:",Views.leaf_set_art().raw(),c"v@:@")
+        bind_view(tile,c"captions",Views.leaf_labels().raw(),c"B@:")
+        bind_view(tile,c"setCaptions:",Views.leaf_toggle().raw(),c"v@:B")
+        bind_view(tile,c"setHovering:",Views.leaf_toggle().raw(),c"v@:B")
+        bind_view(tile,c"ledge",Views.leaf_ledge().raw(),c"d@:")
+        bind_view(tile,c"drawRect:",Views.leaf_paint_tile().raw(),c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+        bind_view(tile,c"updateTrackingAreas",Views.leaf_track().raw(),c"v@:")
+        bind_view(tile,c"resetCursorRects",Views.leaf_cursor().raw(),c"v@:")
+        bind_view(tile,c"prepareCover",Views.leaf_preview().raw(),c"v@:")
+        bind_view(tile,c"mouseEntered:",Views.leaf_hover().raw(),c"v@:@")
+        bind_view(tile,c"mouseExited:",Views.leaf_hover().raw(),c"v@:@")
+        bind_view(tile,c"rightMouseDown:",Views.leaf_context().raw(),c"v@:@")
+        bind_view(tile,c"mouseDown:",Views.leaf_click().raw(),c"v@:@")
+        Views.register(tile)
+        Views.associate(tile.raw, Kit.selector(c"leafAttributes"), attributes, 1)
+    }
+}
+
+@export("leaf_flipped")
+pub fn flipped(view: u64, action: u64) -> bool { true }
+
+@export("leaf_property")
+pub fn tile_property(view: u64, action: u64) -> u64 {
+    provide { Views } { Views.associated(view, action) }
+}
+@export("leaf_set_art")
+pub fn set_art(view: u64, action: u64, value: u64) {
+    provide { Views, Kit } { Views.associate(view, Kit.selector(c"art"), value, 1) }
+}
+@export("leaf_set_book")
+pub fn set_book(view: u64, action: u64, value: u64) {
+    provide { Views, Kit } { Views.associate(view, Kit.selector(c"book"), value, 1) }
+}
+priv fn set_flag(view: u64, key: u64, value: bool) needs { Views, Kit } {
+    let flag = if value { Kit.integer(Kit.number(),1).raw } else { 0u64 }
+    Views.associate(view, key, flag, 1)
+}
+priv fn flag(view: u64, key: std.ffi.CStr) -> i64 needs { Views, Kit } {
+    if Views.associated(view,Kit.selector(key)) != 0 { 1 } else { 0 }
+}
+@export("leaf_toggle")
+pub fn toggle_flag(view: u64, action: u64, value: bool) {
+    provide { Views, Kit } { set_flag(view,action,value) }
+}
+@export("leaf_labels")
+pub fn tile_labels(view: u64, action: u64) -> bool {
+    provide { Views, Kit } { flag(view,c"setCaptions:") != 0 }
+}
+priv fn ledge(tile: View) -> f64 needs { Views, Kit } {
+    Kit.bounds(tile).h - if flag(tile.raw,c"setCaptions:") != 0 { 74.0 } else { 39.0 }
+}
+@export("leaf_ledge")
+pub fn tile_ledge(view: u64, action: u64) -> f64 {
+    provide { Views, Kit } { ledge(View { raw: view }) }
+}
+
+@export("leaf_track")
+pub fn track_tile(view: u64, action: u64) {
+    provide { Views, Kit } {
+        let tile = View { raw: view }
+        Views.parent(SuperView { receiver: view, parent: Kit.button().raw }, action, 0)
+        let key = Kit.selector(c"leafTrackingArea")
+        let old = Views.associated(view,key)
+        if old != 0 { Views.remove(tile,View { raw: old }) }
+        // Mouse entry and exit, active in key window, limited to visible rect.
+        let area = Views.track(Kit.alloc(Views.tracking()), Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, 545, tile, 0)
+        Views.associate(view,key,area.raw,1)
+        Views.add(tile,area)
+        Kit.release(area)
+    }
+}
+@export("leaf_cursor")
+pub fn tile_cursor(view: u64, action: u64) {
+    provide { Views, Kit } {
+        let tile = View { raw: view }
+        Views.cursor_rect(tile, Kit.bounds(tile), Views.hand(Views.cursor()))
+    }
+}
+@export("leaf_hover")
+pub fn hover(view: u64, action: u64, event: u64) {
+    provide { Views, Kit } {
+        let tile = View { raw: view }
+        let entered = action == Kit.selector(c"mouseEntered:")
+        set_flag(view,Kit.selector(c"setHovering:"),entered)
+        let preview = Kit.selector(c"prepareCover")
+        if entered { Views.schedule(tile,preview,0,0.12) }
+        else { Views.cancel(Kit.button(),tile,preview,0) }
+        Kit.invalidate(tile,true)
+    }
+}
+@export("leaf_preview")
+pub fn preview_tile(view: u64, action: u64) {
+    provide { Views, Kit } {
+        let tile = View { raw: view }
+        if flag(view,c"setHovering:") == 0 { return }
+        let .Some(window) = Views.window(tile) else { return }
+        if !Views.key(window) { return }
+        let .Some(parent) = Kit.parent(tile) else { return }
+        let .Some(target) = Views.target(tile) else { return }
+        let _ = Views.send(tile, Kit.selector(c"anticipate:"),target)
+    }
+}
+priv fn context_menu(tile: View) needs { Views, Kit } {
+    if Views.target(tile) is .Some(owner) {
+        let _ = Views.send(tile, Kit.selector(c"bookOptions:"), owner)
+    }
+}
+@export("leaf_context")
+pub fn tile_menu(view: u64, action: u64, event: u64) {
+    provide { Views, Kit } { context_menu(View { raw: view }) }
+}
+@export("leaf_click")
+pub fn tile_click(view: u64, action: u64, event: u64) {
+    provide { Views, Kit } {
+        let tile = View { raw: view }
+        let pt = Views.convert(tile, Views.location(View { raw: event }),0)
+        if pt.h > ledge(tile) && pt.w > Kit.bounds(tile).w - 48.0 { context_menu(tile) }
+        else { Views.parent(SuperView { receiver: view, parent: Kit.button().raw },action,event) }
+    }
+}
+
+priv fn shelf_keys() -> View needs { Views, Kit } {
+    View { raw: Views.associated(Kit.lookup(c"Jacket").raw,Kit.selector(c"leafAttributes")) }
+}
+priv fn dark_mode(tile: View, keys: View) -> i64 needs { Views, Kit } {
+    let names = Kit.at(keys,3)
+    if Views.best(Views.appearance(tile),names) is .Some(name) {
+        if Kit.equal(name,Kit.at(names,0)) { return 1 }
+    }
+    0
+}
+
+@export("leaf_paint_wood")
+pub fn paint_wood(view: u64, action: u64, move dirty: Frame) {
+    provide { Views, Kit } {
+        let dark = dark_mode(View { raw: view }, shelf_keys())
+        Views.wood(dirty.x,dirty.y,dirty.w,dirty.h,dark,flag(view,c"setRail:"))
+    }
+}
+@export("leaf_paint_tile")
+pub fn paint_tile(view: u64, action: u64, move dirty: Frame) {
+    provide { Views, Kit } {
+        let tile = View { raw: view }
+        let .Some(book) = Kit.book(tile) else { return }
+        let key = Kit.selector(c"art")
+        let art = Views.associated(view,key)
+        if art == 0 {
+            if Kit.get(book,caption(c"coverFile")) is .Some(file) {
+                let cls = Kit.lookup(c"Jacket")
+                let cache_key = Kit.selector(c"leafImages")
+                let cache = Views.associated(cls.raw,cache_key)
+                if cache == 0 {
+                    cache = Views.cache()
+                    Views.associate(cls.raw,cache_key,cache,1)
+                    Kit.release(View { raw: cache })
+                }
+                Views.load(view,cache,Views.covers(),file.raw)
+                art = Views.associated(view,key)
+            }
+        }
+        let keys = shelf_keys()
+        Views.draw(book.raw,art,Kit.bounds(tile).w,ledge(tile),flag(view,c"setHovering:"),dark_mode(tile,keys),
+            flag(view,c"setCaptions:"),Kit.at(keys,0).raw,Kit.at(keys,1).raw,Kit.at(keys,2).raw,Views.weight(Kit.at(keys,4)))
+    }
+}

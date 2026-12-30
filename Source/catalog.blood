@@ -1,0 +1,301 @@
+namespace reader
+
+@repr(transparent) @derive(Copy) priv struct Item { priv raw: u64 }
+priv extern service Catalog {
+    @objc_class("NSUUID") fn uuid_class() -> Item
+    @objc_class("NSMutableDictionary") fn map_class() -> Item
+    @objc_class("NSCharacterSet") fn character_set() -> Item
+    @objc("UUID") fn uuid(cls: Item) -> Item
+    @objc("UUIDString") fn identifier(uuid: Item) -> Item
+    @objc("dictionary") fn map(cls: Item) -> Item
+    @objc("whitespaceAndNewlineCharacterSet") fn spaces(cls: Item) -> Item
+    @objc("stringByTrimmingCharactersInSet:") fn trim(text: Item, chars: Item) -> Item
+    @objc("length") fn length(text: Item) -> u64
+    @objc("lastPathComponent") fn basename(path: Item) -> Item
+    @objc("removeObjectAtIndex:") fn erase(list: Item, index: u64)
+    @objc("replaceObjectAtIndex:withObject:") fn replace(list: Item, index: u64, obj: Item)
+    @objc("nextObject") fn next_url(it: Item) -> Option<Item>
+    @objc("resourceValuesForKeys:error:") fn properties(url: Item, keys: Item, error: u64) -> Option<Item>
+    @objc("skipDescendants") fn skip(it: Item)
+    @objc("path") fn path(url: Item) -> Item
+    @objc("stringByAppendingPathComponent:") fn join(root: Item, name: Item) -> Item
+    @objc("contentsOfDirectoryAtPath:error:") fn files(manager: Item, path: Item, error: u64) -> Option<Item>
+    @objc("fileExistsAtPath:") fn exists(manager: Item, path: Item) -> bool
+    @objc_class("NSAutoreleasePool") fn pool() -> Item
+    @objc("new") fn create(cls: Item) -> Item
+    @objc("drain") fn drain(pool: Item)
+    @objc("integerForKey:") fn version(defaults: Item, key: Item) -> i64
+    @objc("setInteger:forKey:") fn set_version(defaults: Item, n: i64, key: Item)
+    @objc("arrayForKey:") fn saved(defaults: Item, key: Item) -> Option<Item>
+    @objc("allKeys") fn keys(map: Item) -> Item
+    @objc("removeObjectForKey:") fn remove(map: Item, key: Item)
+    @objc_class("NSString") fn string() -> Item
+    @objc_class("NSMutableArray") fn array() -> Item
+    @objc_class("NSMutableSet") fn set() -> Item
+    @objc_class("NSSortDescriptor") fn descriptor() -> Item
+    @objc("stringWithUTF8String:") fn text(cls: Item, text: std.ffi.CStr) -> Item
+    @objc("array") fn list(cls: Item) -> Item
+    @objc("set") fn unique(cls: Item) -> Item
+    @objc("count") fn count(list: Item) -> u64
+    @objc("objectAtIndex:") fn at(list: Item, index: u64) -> Item
+    @objc("objectForKey:") fn get(item: Item, key: Item) -> Option<Item>
+    @objc("setObject:forKey:") fn put(item: Item, value: Item, key: Item)
+    @objc("containsObject:") fn contains(list: Item, key: Item) -> bool
+    @objc("integerValue") fn number(value: Item) -> i64
+    @objc("hasPrefix:") fn prefix(path: Item, base: Item) -> bool
+    @objc("containsString:") fn includes(path: Item, component: Item) -> bool
+    @objc("localizedCaseInsensitiveContainsString:") fn search(value: Item, query: Item) -> bool
+    @objc("lowercaseString") fn lower(path: Item) -> Item
+    @objc("pathExtension") fn ext(path: Item) -> Item
+    @objc("isEqual:") fn equal(a: Item, b: Item) -> bool
+    @objc("mutableCopy") fn copy(record: Item) -> Item
+    @objc("release") fn release(record: Item)
+    @objc("addObject:") fn append(list: Item, obj: Item)
+    @objc("sortDescriptorWithKey:ascending:selector:") fn sort_key(cls: Item, key: Item, ascending: bool, selector: u64) -> Item
+    @objc("sortUsingDescriptors:") fn sort(array: Item, keys: Item)
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+}
+
+priv fn field(value: std.ffi.CStr) -> Item needs { Catalog } {
+    Catalog.text(Catalog.string(), value)
+}
+
+priv fn value_at(record: Item, key: Item) -> i64 needs { Catalog } {
+    if Catalog.get(record, key) is .Some(boxed) { Catalog.number(boxed) } else { 0 }
+}
+
+priv fn contains_text(record: Item, key: Item, query: Item) -> bool needs { Catalog } {
+    if Catalog.get(record, key) is .Some(value) { Catalog.search(value, query) } else { false }
+}
+
+// Filter first. Snapshot only matching records so later edits cannot mutate
+// the previous generation's cover buttons before they are reconciled.
+@export("leaf_catalog")
+pub fn catalog(paths: u64, records: u64, base: u64, tag: u64, query: u64, section: i64, order: i64, output: u64) {
+    provide { Catalog } {
+        let all = Item { raw: paths }
+        let library = Item { raw: records }
+        let result = Item { raw: output }
+        let rows = Catalog.list(Catalog.array())
+        let title = field(c"title")
+        let author = field(c"author")
+        let date = field(c"date")
+        let fav = field(c"fav")
+        let percent = field(c"percent")
+        let tags = field(c"tags")
+        let pdf = field(c"pdf")
+        let cloud = field(c"/Mobile Documents/")
+        let path_key = field(c"path")
+        let fingerprint = field(c"fingerprint")
+        for i in 0u64..Catalog.count(all) {
+            let path = Catalog.at(all, i)
+            if base != 0 && !Catalog.prefix(path, Item { raw: base }) { continue }
+            let .Some(record) = Catalog.get(library, path) else { continue }
+            if section != 0 {
+                let opened = if Catalog.get(record, date) is .Some(_) { 1 } else { 0 }
+                let is_pdf = if Catalog.equal(Catalog.lower(Catalog.ext(path)), pdf) { 1 } else { 0 }
+                let remote = if Catalog.includes(path, cloud) { 1 } else { 0 }
+                if leafcore.matches(section, opened, value_at(record, percent), value_at(record, fav), is_pdf, remote) == 0 { continue }
+            }
+            if tag != 0 {
+                let .Some(labels) = Catalog.get(record, tags) else { continue }
+                if !Catalog.contains(labels, Item { raw: tag }) { continue }
+            }
+            if query != 0 {
+                let text = Item { raw: query }
+                if !contains_text(record, title, text) && !contains_text(record, author, text) { continue }
+            }
+            let row = Catalog.copy(record)
+            Catalog.put(row, path, path_key)
+            Catalog.append(rows, row)
+            Catalog.release(row)
+        }
+        let keys = Catalog.list(Catalog.array())
+        let localized = Catalog.selector(c"localizedCaseInsensitiveCompare:")
+        if order == 0 {
+            Catalog.append(keys, Catalog.sort_key(Catalog.descriptor(), date, false, Catalog.selector(c"compare:")))
+        } else if order == 2 {
+            Catalog.append(keys, Catalog.sort_key(Catalog.descriptor(), author, true, localized))
+        }
+        Catalog.append(keys, Catalog.sort_key(Catalog.descriptor(), title, true, localized))
+        Catalog.sort(rows, keys)
+        let seen = Catalog.unique(Catalog.set())
+        for i in 0u64..Catalog.count(rows) {
+            let row = Catalog.at(rows, i)
+            if Catalog.get(row, fingerprint) is .Some(identity) {
+                if Catalog.contains(seen, identity) { continue }
+                Catalog.append(seen, identity)
+            }
+            Catalog.append(result, row)
+        }
+    }
+}
+
+// Restore only the books in the saved shelf. The old schema migration already
+// creates writable records, so avoid copying each of those a second time.
+@export("leaf_restore_shelf")
+pub fn restore_shelf(store: u64, records: u64, seen: u64, output: u64) {
+    provide { Catalog } {
+        let defaults = Item { raw: store }
+        let library = Item { raw: records }
+        let known = Item { raw: seen }
+        let paths = Item { raw: output }
+        let schema = field(c"cacheSchema")
+        let upgrade = Catalog.version(defaults, schema) < 5
+        if upgrade {
+            let keys = Catalog.keys(library)
+            let cover = field(c"cover")
+            let fingerprint = field(c"fingerprint")
+            for i in 0u64..Catalog.count(keys) {
+                let path = Catalog.at(keys, i)
+                if Catalog.get(library, path) is .Some(record) {
+                    let edit = Catalog.copy(record)
+                    Catalog.remove(edit, cover)
+                    Catalog.remove(edit, fingerprint)
+                    Catalog.put(library, edit, path)
+                    Catalog.release(edit)
+                }
+            }
+            Catalog.put(defaults, library, field(c"records"))
+            Catalog.set_version(defaults, 5, schema)
+        }
+        if Catalog.saved(defaults, field(c"shelfPaths")) is .Some(snapshot) {
+            for i in 0u64..Catalog.count(snapshot) {
+                let path = Catalog.at(snapshot, i)
+                if Catalog.contains(known, path) { continue }
+                if Catalog.get(library, path) is .Some(record) {
+                    if !upgrade {
+                        let edit = Catalog.copy(record)
+                        Catalog.put(library, edit, path)
+                        Catalog.release(edit)
+                    }
+                    Catalog.append(paths, path)
+                    Catalog.append(known, path)
+                }
+            }
+        }
+    }
+}
+
+// The host retains the enumerator and its error callback. Only accepted
+// paths escape the per-entry pool. EPUB packages count as a single book.
+@export("leaf_walk")
+pub fn walk_books(iterator: u64, keys: u64, output: u64) {
+    provide { Catalog } {
+        let it = Item { raw: iterator }
+        let props = Item { raw: keys }
+        let link = Catalog.at(props, 0)
+        let directory = Catalog.at(props, 1)
+        let epub = field(c"epub")
+        let pdf = field(c"pdf")
+        while true {
+            let pool = Catalog.create(Catalog.pool())
+            let .Some(url) = Catalog.next_url(it) else {
+                Catalog.drain(pool)
+                break
+            }
+            let ext = Catalog.lower(Catalog.ext(url))
+            let package = Catalog.equal(ext, epub)
+            if package || Catalog.equal(ext, pdf) {
+                let flags = Catalog.properties(url, props, 0)
+                let symbolic = if flags is .Some(v) { value_at(v, link) != 0 } else { false }
+                let folder = if flags is .Some(v) { value_at(v, directory) != 0 } else { false }
+                if !symbolic {
+                    if folder { Catalog.skip(it) }
+                    if package || !folder { Catalog.append(Item { raw: output }, Catalog.path(url)) }
+                }
+            }
+            Catalog.drain(pool)
+        }
+    }
+}
+
+// Preserve root order and then import order. Filter before joining paths
+// so unrelated iCloud Drive files never enter the shelf's record cache.
+@export("leaf_discover")
+pub fn discover_books(manager: u64, root: u64, sources: u64, defaults: u64, output: u64) {
+    provide { Catalog } {
+        let fm = Item { raw: manager }
+        let roots = Item { raw: sources }
+        let found = Item { raw: output }
+        let epub = field(c"epub")
+        let pdf = field(c"pdf")
+        for i in 0u64..Catalog.count(roots) {
+            let base = Catalog.join(Item { raw: root }, Catalog.at(roots, i))
+            let .Some(files) = Catalog.files(fm, base, 0) else { continue }
+            for j in 0u64..Catalog.count(files) {
+                let name = Catalog.at(files, j)
+                let ext = Catalog.lower(Catalog.ext(name))
+                if Catalog.equal(ext, epub) || Catalog.equal(ext, pdf) {
+                    Catalog.append(found, Catalog.join(base, name))
+                }
+            }
+        }
+        if Catalog.saved(Item { raw: defaults }, field(c"imports")) is .Some(saved) {
+            for i in 0u64..Catalog.count(saved) {
+                let path = Catalog.at(saved, i)
+                if Catalog.exists(fm, path) { Catalog.append(found, path) }
+            }
+        }
+    }
+}
+
+// Return the existing or new row. A duplicate connection must select
+// the original identity without overwriting a user-edited display name.
+@export("leaf_connect")
+pub fn connect_library(rows: u64, path: u64, store: u64) -> i64 {
+    provide { Catalog } {
+        if path == 0 { return -1 }
+        let folder = Item { raw: path }
+        if Catalog.length(folder) == 0 { return -1 }
+        let list = Item { raw: rows }
+        let count = Catalog.count(list)
+        let key = field(c"path")
+        for i in 0u64..count {
+            if Catalog.get(Catalog.at(list, i), key) is .Some(existing) {
+                if Catalog.equal(existing, folder) { return i.to_i64() }
+            }
+        }
+        let record = Catalog.map(Catalog.map_class())
+        let ident = Catalog.identifier(Catalog.uuid(Catalog.uuid_class()))
+        Catalog.put(record, ident, field(c"id"))
+        Catalog.put(record, Catalog.basename(folder), field(c"name"))
+        Catalog.put(record, folder, key)
+        Catalog.append(list, record)
+        Catalog.put(Item { raw: store }, list, field(c"libraries"))
+        count.to_i64()
+    }
+}
+
+// A sheet can outlive the sidebar row it was opened from. Resolve by
+// persistent identity at commit time. Disconnect never touches disk files.
+@export("leaf_edit_library")
+pub fn edit_library(rows: u64, request: u64, store: u64, disconnect: i64) -> i64 {
+    provide { Catalog } {
+        if request == 0 { return 0 }
+        let list = Item { raw: rows }
+        let change = Item { raw: request }
+        let key = field(c"id")
+        let .Some(wanted) = Catalog.get(change, key) else { return 0 }
+        for i in 0u64..Catalog.count(list) {
+            let record = Catalog.at(list, i)
+            let .Some(ident) = Catalog.get(record, key) else { continue }
+            if !Catalog.equal(ident, wanted) { continue }
+            if disconnect != 0 {
+                Catalog.erase(list, i)
+            } else {
+                let name = field(c"name")
+                let .Some(input) = Catalog.get(change, name) else { return 0 }
+                let title = Catalog.trim(input, Catalog.spaces(Catalog.character_set()))
+                if Catalog.length(title) == 0 { return 0 }
+                let edit = Catalog.copy(record)
+                Catalog.put(edit, title, name)
+                Catalog.replace(list, i, edit)
+                Catalog.release(edit)
+            }
+            Catalog.put(Item { raw: store }, list, field(c"libraries"))
+            return 1
+        }
+        0
+    }
+}

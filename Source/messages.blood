@@ -1,0 +1,281 @@
+namespace reader
+
+// Reader commands run on the main thread. Search results carry a ticket
+// so that a delayed worker cannot update a different book.
+priv extern service Messages {
+    @objc("isKindOfClass:") fn instance(obj: View, cls: View) -> bool
+    @objc_class("NSArray") fn array() -> View
+    @objc_class("NSDictionary") fn dictionary() -> View
+    @objc_class("NSAlert") fn alert() -> View
+    @objc("setMessageText:") fn title(alert: View, text: View)
+    @objc("beginSheetModalForWindow:completionHandler:") fn present(alert: View, window: View, completion: u64)
+    @objc("chapter:preview:") fn chapter(owner: View, page: i64, preview: u64)
+    @objc("backupPosition:manual:") fn backup(owner: View, path: View, manual: bool)
+    @objc("sendLibraries") fn libraries(owner: View)
+    @objc("save") fn save(owner: View)
+    @objc("retain") fn retain(obj: View) -> View
+    @objc("doubleValue") fn double(obj: View) -> f64
+    @objc("writeToFile:atomically:") fn write(dict: View, path: View, atomic: bool) -> bool
+    @objc("numberWithBool:") fn boolean(cls: View, flag: bool) -> View
+    @objc("removeObjectForKey:") fn remove(dict: View, key: View)
+    @objc_class("NSOperationQueue") fn queue() -> View
+    @objc_class("NSInvocationOperation") fn operation() -> View
+    @objc("initWithTarget:selector:object:") fn init(op: View, owner: View, sel: u64, arg: View) -> View
+    @objc("setQualityOfService:") fn qos(queue: View, qos: i64)
+    @objc("setMaxConcurrentOperationCount:") fn concurrency(queue: View, count: i64)
+    @objc("addOperation:") fn enqueue(queue: View, operation: View)
+    @objc("performSelectorOnMainThread:withObject:waitUntilDone:") fn deliver(owner: View, sel: u64, arg: View, wait: bool)
+    fn settings(input: u64, output: u64) = "leaf_reader_preferences"
+    fn finish(record: u64) = "leaf_finished"
+    fn edit(libs: u64, request: u64, defaults: u64, disconnect: i64) -> i64 = "leaf_edit_library"
+    fn pdf_close(pdf: u64) = "leaf_pdf_close"
+    fn pdf_jump(pdf: u64, page: i64) = "leaf_pdf_jump"
+    fn bookmark(record: u64, restore: i64) -> i64 = "leaf_bookmark"
+    fn progress(record: u64, anchor: u64, percent: u64, weights: u64, index: i64) -> i64 = "leaf_record_progress"
+    fn find(file: u64, memory: u64, term: u64, chapter: i64, hits: u64) = "leaf_search_chapter"
+}
+
+priv fn named(name: View, expected: std.ffi.CStr) -> bool needs { Kit } {
+    Kit.equal(name,caption(expected))
+}
+priv fn put_field(obj: View, name: std.ffi.CStr, value: View) needs { Kit } {
+    if value.raw != 0 { Kit.put(obj,value,caption(name)) }
+}
+priv fn record_for(owner: View, table: std.ffi.CStr, path: View) -> View needs { App, Kit } {
+    if path.raw != 0 {
+        if Kit.get(member(owner,table),path) is .Some(record) { return record }
+    }
+    View { raw: 0 }
+}
+
+@export("leaf_send")
+pub fn send_message(raw: u64, action: u64, event: u64, payload: u64) {
+    provide { App, Kit, Shelf, Messages, Dom, Views, Type, Indexer, Xml, CurlView } {
+        let owner = View { raw }
+        let name = View { raw: event }
+        let data = View { raw: payload }
+        if named(name,c"openLibrary") { choose_library(owner,data); return }
+        if named(name,c"folderReady") || named(name,c"scanStarted") { return }
+        let web = member(owner,c"web")
+        if (named(name,c"fail") || named(name,c"notice")) && (web.raw == 0 || App.hidden(web)) {
+            let alert = Kit.new(Messages.alert())
+            Messages.title(alert,data)
+            Messages.present(alert,window_of(owner),0)
+            Kit.release(alert)
+            return
+        }
+        if web.raw == 0 || data.raw == 0 { return }
+        if named(name,c"chapter") || named(name,c"paper") {
+            Shelf.hide(web,false)
+            Shelf.hide(member(owner,c"shelf"),true)
+            let _ = Shelf.focus(window_of(owner),web)
+        }
+        dispatch_reader(owner,name,data)
+    }
+}
+
+// Serialize jobs within a queue. A newer request replaces the atomic
+// identity token, so stale scans stop between chapters and never publish.
+priv fn enqueue(owner: View, queue_name: std.ffi.CStr, method: std.ffi.CStr, data: View, qos: i64) needs { Kit, Views, Messages } {
+    let key = Kit.selector(queue_name)
+    let queue = View { raw: Views.associated(owner.raw,key) }
+    if queue.raw == 0 {
+        queue = Kit.new(Messages.queue())
+        Messages.qos(queue,qos)
+        Messages.concurrency(queue,1)
+        Views.associate(owner.raw,key,queue.raw,1)
+        Kit.release(queue)
+    }
+    let job = Messages.init(Kit.alloc(Messages.operation()),owner,Kit.selector(method),data)
+    Messages.enqueue(queue,job)
+    Kit.release(job)
+}
+priv fn search_request(owner: View, path: View, root: View, term: View, number: View) needs { Kit, Views, Messages } {
+    let job = Kit.map(Kit.dictionary())
+    put_field(job,c"book",path)
+    put_field(job,c"pages",lookup_field(root,c"pages"))
+    put_field(job,c"memory",lookup_field(root,c"memory"))
+    put_field(job,c"term",term)
+    put_field(job,c"id",number)
+    Views.associate(owner.raw,Kit.selector(c"leafSearchTicket"),job.raw,769)
+    enqueue(owner,c"leafSearchQueue",c"searchBook:",job,25)
+}
+
+@export("leaf_search_book")
+pub fn search_book(raw: u64, action: u64, request: u64) {
+    provide { Kit, Views, Messages, ArchiveSink } {
+        let job = View { raw: request }
+        let pages = lookup_field(job,c"pages")
+        let memory = lookup_field(job,c"memory")
+        let term = lookup_field(job,c"term")
+        let hits = Kit.list(Kit.array())
+        let key = Kit.selector(c"leafSearchTicket")
+        if pages.raw != 0 {
+            for i in 0i64..Kit.count(pages) {
+                if Views.associated(raw,key) != request { return }
+                if Kit.count(hits) >= 80 { break }
+                let pool = ArchiveSink.create(ArchiveSink.pool())
+                Messages.find(Kit.at(pages,i).raw,memory.raw,term.raw,i,hits.raw)
+                ArchiveSink.drain(pool)
+            }
+        }
+        let reply = Kit.map(Kit.dictionary())
+        put_field(reply,c"job",job)
+        put_field(reply,c"hits",hits)
+        Messages.deliver(View { raw },Kit.selector(c"publishSearch:"),reply,false)
+    }
+}
+@export("leaf_publish_search")
+pub fn publish_search(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Views } {
+        let owner = View { raw }
+        let reply = View { raw: data }
+        let job = lookup_field(reply,c"job")
+        let key = Kit.selector(c"leafSearchTicket")
+        if Views.associated(raw,key) != job.raw { return }
+        Views.associate(raw,key,0,769)
+        if !same_value(member(owner,c"active"),lookup_field(job,c"book")) { return }
+        let result = Kit.map(Kit.dictionary())
+        put_field(result,c"id",lookup_field(job,c"id"))
+        put_field(result,c"hits",lookup_field(reply,c"hits"))
+        App.send(owner,caption(c"results"),result)
+    }
+}
+
+priv fn reader_ready(owner: View) needs { App, Kit, Messages, Shelf } {
+    let settings = Kit.map(Kit.dictionary())
+    Messages.settings(preferences(owner).raw,settings.raw)
+    App.send(owner,caption(c"settings"),settings)
+    set_count(owner,c"frontendReady",1)
+    mark_time(owner,c"readerReadyAt")
+    let requested = member(owner,c"requested")
+    if requested.raw != 0 {
+        let book = Messages.retain(requested)
+        assign(owner,c"requested",0)
+        App.open(owner,book)
+        Kit.release(book)
+    }
+}
+priv fn book_ready(owner: View, pages: i64) needs { App, Kit, Messages } {
+    let probe = member(owner,c"probeBook")
+    if probe.raw == 0 || pages <= 0 || !same_value(probe,member(owner,c"active")) { return }
+    let start = Messages.double(member(owner,c"openStart"))
+    if start <= 0.0 { return }
+    let elapsed = App.nanos(8).to_f64() / 1000000.0 - start
+    assign(owner,c"openStart",App.real(Kit.number(),0.0).raw)
+    let warm = Messages.double(member(owner,c"readerReadyAt")) - Messages.double(member(owner,c"readerStart"))
+    let result = Kit.map(Kit.dictionary())
+    put_field(result,c"book_open_ms",App.real(Kit.number(),elapsed))
+    put_field(result,c"reader_warmup_ms",App.real(Kit.number(),warm))
+    put_field(result,c"preloaded",Messages.boolean(Kit.number(),counter(owner,c"preloaded") != 0))
+    put_field(result,c"pressure_warnings",Kit.integer(Kit.number(),counter(owner,c"pressureWarnings")))
+    put_field(result,c"reader_exits",Kit.integer(Kit.number(),counter(owner,c"readerExits")))
+    put_field(result,c"cover_hit",Messages.boolean(Kit.number(),counter(owner,c"hit") != 0))
+    let memory = lookup_field(record_for(owner,c"roots",probe),c"memory")
+    put_field(result,c"memory_epub",Messages.boolean(Kit.number(),memory.raw != 0))
+    put_field(result,c"first_page_count",Kit.integer(Kit.number(),pages))
+    let _ = Messages.write(result,member(owner,c"probeOutput"),true)
+}
+
+priv fn reader_action(owner: View, cmd: View, number: View, data: View) needs { App, Kit, Shelf, Messages, Views } {
+    let n = Kit.value(number)
+    let current = member(owner,c"active")
+    let root = record_for(owner,c"roots",current)
+    let pdf = member(owner,c"pdf")
+    if named(cmd,c"back") {
+        if lookup_field(root,c"memory").raw != 0 { Messages.remove(member(owner,c"roots"),current) }
+        Views.associate(owner.raw,Kit.selector(c"leafSearchTicket"),0,769)
+        assign(owner,c"active",0)
+        if pdf.raw != 0 { Messages.pdf_close(pdf.raw) }
+        let web = member(owner,c"web")
+        if web.raw != 0 { Shelf.hide(web,true) }
+        Shelf.hide(member(owner,c"shelf"),false)
+        let _ = Shelf.focus(window_of(owner),member(owner,c"grid"))
+        present_shelf(owner)
+        return
+    }
+    if current.raw == 0 { return }
+    let record = record_for(owner,c"records",current)
+    let paper = pdf.raw != 0 && !App.hidden(pdf)
+    if named(cmd,c"preview") {
+        if data.raw != 0 { Messages.chapter(owner,n,data.raw) }
+        return
+    }
+    if named(cmd,c"jump") { Messages.chapter(owner,n,0) }
+    else if named(cmd,c"search") && data.raw != 0 { search_request(owner,current,root,data,number) }
+    else if named(cmd,c"marks") { put_field(record,c"marks",data) }
+    else if named(cmd,c"pdfpage") && paper { Messages.pdf_jump(pdf.raw,n) }
+    else if named(cmd,c"mark") { let _ = Messages.bookmark(record.raw,0) }
+    else if named(cmd,c"restore") {
+        let page = Messages.bookmark(record.raw,1)
+        if page >= 0 {
+            if paper { Messages.pdf_jump(pdf.raw,page) } else { Messages.chapter(owner,page,0) }
+        }
+    } else if named(cmd,c"progress") && !paper && data.raw != 0 {
+        let weights = lookup_field(root,c"weights")
+        if Messages.progress(record.raw,data.raw,number.raw,weights.raw,counter(owner,c"index")) != 0 {
+            Messages.backup(owner,current,false)
+        }
+    }
+    Messages.save(owner)
+}
+
+priv fn route_command(owner: View, args: View) needs { App, Kit, Shelf, Messages, Views } {
+    if !Messages.instance(args,Messages.array()) || Kit.count(args) < 2 { return }
+    let cmd = Kit.at(args,0)
+    let number = Kit.at(args,1)
+    if !Messages.instance(cmd,Kit.string()) || !Messages.instance(number,Kit.number()) { return }
+    let n = Kit.value(number)
+    let data = if Kit.count(args) > 2 { Kit.at(args,2) } else { View { raw: 0 } }
+    if named(cmd,c"pageReady") { book_ready(owner,n) }
+    else if named(cmd,c"ready") { reader_ready(owner) }
+    else if named(cmd,c"settings") && data.raw != 0 {
+        let prefs = Shelf.copy(preferences(owner))
+        Messages.settings(data.raw,prefs.raw)
+        Kit.put(Shelf.defaults(owner),prefs,caption(c"settings"))
+        Kit.release(prefs)
+    } else if named(cmd,c"refresh") { Shelf.scan(owner) }
+    else if named(cmd,c"pick") { Shelf.pick(owner) }
+    else if named(cmd,c"folder") { Shelf.folder(owner) }
+    else if named(cmd,c"unlink") || named(cmd,c"rename") {
+        let disconnect = if named(cmd,c"unlink") { 1i64 } else { 0i64 }
+        if data.raw == 0 || !Messages.instance(data,Messages.dictionary()) { return }
+        if Messages.edit(state(owner,c"libraries"),data.raw,Shelf.defaults(owner).raw,disconnect) == 0 { return }
+        if disconnect != 0 { Shelf.scan(owner) } else { Messages.libraries(owner) }
+    } else if named(cmd,c"section") {
+        set_count(owner,c"section",n)
+        present_shelf(owner)
+    } else if named(cmd,c"open") || named(cmd,c"fav") || named(cmd,c"tag") || named(cmd,c"finished") {
+        let paths = member(owner,c"paths")
+        if n < 0 || n >= Kit.count(paths) { return }
+        let book = Kit.at(paths,n)
+        if named(cmd,c"open") { App.open(owner,book); return }
+        let record = record_for(owner,c"records",book)
+        if named(cmd,c"finished") { Messages.finish(record.raw) }
+        else if named(cmd,c"tag") { put_field(record,c"tags",data) }
+        else { put_field(record,c"fav",Messages.boolean(Kit.number(),numeric(lookup_field(record,c"fav")) == 0)) }
+        Messages.save(owner)
+        present_shelf(owner)
+    } else { reader_action(owner,cmd,number,data) }
+}
+
+@export("leaf_command")
+pub fn receive_command(raw: u64, action: u64, args: u64) {
+    provide { App, Kit, Shelf, Messages, Views } {
+        route_command(View { raw },View { raw: args })
+    }
+}
+
+priv fn message_handlers(cls: View) needs { Kit, Views } {
+    bind_view(cls,c"readerIdle",Views.leaf_reader_timeout().raw(),c"v@:")
+    bind_view(cls,c"readerSearch",Views.leaf_reader_timeout().raw(),c"v@:")
+    bind_view(cls,c"readerResize",Views.leaf_reader_timeout().raw(),c"v@:")
+    bind_view(cls,c"readerToast",Views.leaf_reader_timeout().raw(),c"v@:")
+    bind_view(cls,c"handleEvent:",Views.leaf_reader_event().raw(),c"v@:@")
+    bind_view(cls,c"foldTick:",Views.leaf_fold_tick().raw(),c"v@:@")
+    bind_view(cls,c"webView:didFinishLoadForFrame:",Views.leaf_dom_loaded().raw(),c"v@:@@")
+    bind_view(cls,c"send:data:",Views.leaf_send().raw(),c"v@:@@")
+    bind_view(cls,c"command:",Views.leaf_command().raw(),c"v@:@")
+    bind_view(cls,c"searchBook:",Views.leaf_search_book().raw(),c"v@:@")
+    bind_view(cls,c"publishSearch:",Views.leaf_publish_search().raw(),c"v@:@")
+}

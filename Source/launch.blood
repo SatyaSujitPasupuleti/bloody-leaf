@@ -1,0 +1,226 @@
+namespace reader
+
+// Native AppKit entry and delegate. Register only lifecycle selectors before
+// entering the event loop. Shelf and reader actions are bound on first use.
+priv extern service Launch {
+    @objc_class("NSUserDefaults") fn defaults() -> View
+    @objc("standardUserDefaults") fn standard(cls: View) -> View
+    @objc_class("NSProcessInfo") fn process() -> View
+    @objc("processInfo") fn process_info(cls: View) -> View
+    @objc("environment") fn environment(info: View) -> View
+    @objc("activateIgnoringOtherApps:") fn activate(app: View, flag: bool)
+    @objc("orderOut:") fn hide(window: View, sender: u64)
+    @objc("isReadableFileAtPath:") fn readable(manager: View, folder: View) -> bool
+    @objc("enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:") fn enumerate(fm: View, url: View, keys: View, opts: u64, handler: u64) -> Option<View>
+    @objc_block("repeatable") fn errors(f: (u64,u64) -> bool) -> objc.ObjcBlock<fn(u64,u64) -> bool>
+    @objc_block("repeatable") fn signal(f: () -> ()) -> objc.ObjcBlock<fn() -> ()>
+    @objc("pressureChanged:") fn pressure(owner: View, value: u64)
+    fn failure(data: u64) -> bool = "leaf_scan_failed"
+    fn walk(iterator: u64, keys: u64, output: u64) = "leaf_walk"
+    fn restore(defaults: u64, records: u64, known: u64, paths: u64) = "leaf_restore_shelf"
+    fn menu(app: u64, owner: u64) = "leaf_menu"
+    fn window() -> u64 = "leaf_window"
+    fn views(attrs: u64) = "leaf_register_views"
+    fn shelf(owner: u64, notification: u64) = "leaf_setup_shelf"
+    fn create_source(kind: u64, handle: u64, flags: u64, queue: u64) -> u64 = "dispatch_source_create"
+    fn resume(source: u64) = "dispatch_resume"
+    fn handler(source: u64, block: u64) = "dispatch_source_set_event_handler"
+    fn events(source: u64) -> u64 = "dispatch_source_get_data"
+    fn notify(owner: u64, source: u64) = "leaf_notify_pressure"
+    fn release(source: u64) = "dispatch_release"
+    fn cancel(source: u64) = "dispatch_source_cancel"
+}
+
+@export("leaf_scan_failed")
+pub fn scan_failed(data: u64) -> bool {
+    provide { Kit } {
+        put_field(View { raw: data },c"partial",Kit.integer(Kit.number(),1))
+        true
+    }
+}
+@export("leaf_scan_folder")
+pub fn enumerate_folder(folder: u64, output: u64) -> i64 {
+    provide { Kit, Books, Views, Launch, Monitor } {
+        let manager = file_manager()
+        let path = View { raw: folder }
+        let result = Kit.map(Kit.dictionary())
+        let key = result.raw
+        let keys = Kit.list(Kit.array())
+        Kit.append(keys,constant(c"NSURLIsSymbolicLinkKey"))
+        Kit.append(keys,constant(c"NSURLIsDirectoryKey"))
+        let handler = Launch.errors({ _url, _error => Launch.failure(key) })
+        let iterator = Launch.enumerate(manager,Books.url(Books.urls(),path),keys,6,objc.address(handler))
+        Monitor.release(objc.take(move handler))
+        let .Some(it) = iterator else { return 1 }
+        Launch.walk(it.raw,keys.raw,output)
+        if Launch.readable(manager,path) { numeric(lookup_field(result,c"partial")) } else { 1 }
+    }
+}
+
+@export("leaf_notify_pressure")
+pub fn notify_pressure(raw: u64, source: u64) {
+    provide { Launch } { Launch.pressure(View { raw },Launch.events(source)) }
+}
+
+priv fn watch_memory(owner: View) needs { Views, Launch, Monitor, App, Kit } {
+    let queue = Views.symbol(-2,c"_dispatch_main_q")
+    let kind = Views.symbol(-2,c"_dispatch_source_type_memorypressure")
+    if kind == 0 || queue == 0 { return }
+    let source = Launch.create_source(kind,0,7,queue)
+    if source == 0 { return }
+    let raw = owner.raw
+    let callback = Launch.signal({ => Launch.notify(raw,source) })
+    Launch.handler(source,objc.address(callback))
+    Monitor.release(objc.take(move callback))
+    Launch.resume(source)
+    assign(owner,c"pressure",source)
+    Launch.release(source)
+}
+
+priv fn install_shelf_views(owner: View) needs { Books, Views, Kit, Launch, App } {
+    let names = Kit.list(Kit.array())
+    Kit.append(names,constant(c"NSAppearanceNameDarkAqua"))
+    Kit.append(names,constant(c"NSAppearanceNameAqua"))
+    let attrs = Kit.list(Kit.array())
+    Kit.append(attrs,constant(c"NSFontAttributeName"))
+    Kit.append(attrs,constant(c"NSForegroundColorAttributeName"))
+    Kit.append(attrs,constant(c"NSParagraphStyleAttributeName"))
+    Kit.append(attrs,names)
+    // NSFontWeightMedium is 0.23 on macOS.
+    Kit.append(attrs,App.real(Kit.number(),0.23))
+    Launch.views(attrs.raw)
+    Launch.shelf(owner.raw,constant(c"NSViewBoundsDidChangeNotification").raw)
+}
+
+priv fn seed_library(owner: View) needs { App, Kit, Books, Shelf, Launch } {
+    let defaults = Shelf.defaults(owner)
+    let folders = Kit.list(Kit.array())
+    if Books.list(defaults,caption(c"libraries")) is .Some(saved) { Books.append(folders,saved) }
+    assign(owner,c"libraries",folders.raw)
+    let records = Kit.map(Kit.dictionary())
+    if Shelf.dictionary(defaults,caption(c"records")) is .Some(saved) {
+        let copy = Shelf.copy(saved)
+        assign(owner,c"records",copy.raw)
+        Kit.release(copy)
+        records = copy
+    } else { assign(owner,c"records",records.raw) }
+    let paths = Kit.list(Kit.array())
+    let known = Books.set(Books.sets())
+    assign(owner,c"paths",paths.raw)
+    assign(owner,c"known",known.raw)
+    assign(owner,c"indexing",Books.set(Books.sets()).raw)
+    assign(owner,c"folderStates",Kit.map(Kit.dictionary()).raw)
+    assign(owner,c"roots",Kit.map(Kit.dictionary()).raw)
+    Launch.restore(defaults.raw,records.raw,known.raw,paths.raw)
+}
+
+priv fn trace_launch(owner: View, token: View, entered: f64, window: f64, shelf: f64) needs { App, Kit, Messages, Stream, Views } {
+    let trace = member(owner,c"launchTrace")
+    put_field(trace,c"delegate",App.real(Kit.number(),entered))
+    put_field(trace,c"window",App.real(Kit.number(),window))
+    put_field(trace,c"shelf",App.real(Kit.number(),shelf))
+    let file = Kit.component(View { raw: Stream.temp().raw },token)
+    let _ = Messages.write(trace,file,true)
+}
+
+priv fn start_probe(owner: View, env: View, token: View) needs { Kit, App, Shelf, Stream, Views } {
+    let fixture = lookup_field(env,c"LEAF_FIXTURE")
+    if fixture.raw == 0 { return }
+    assign(owner,c"probeBook",fixture.raw)
+    let file = Kit.component(View { raw: Stream.temp().raw },Shelf.concat(token,caption(c".open")))
+    assign(owner,c"probeOutput",file.raw)
+    if numeric(lookup_field(env,c"LEAF_HOVER")) != 0 {
+        Views.schedule(owner,Kit.selector(c"predict:"),fixture.raw,3.32)
+    }
+    Views.schedule(owner,Kit.selector(c"measureBook"),0,3.5)
+}
+
+@export("leaf_measure_book")
+pub fn measure_book(raw: u64, action: u64) {
+    provide { Kit, App, Books } {
+        let owner = View { raw }
+        let probe = member(owner,c"probeBook")
+        if probe.raw == 0 || !named(Books.ext(probe),c"epub") { return }
+        let record = Kit.map(Kit.dictionary())
+        put_field(record,c"title",caption(c"Leaf benchmark"))
+        Kit.put(member(owner,c"records"),record,probe)
+        set_count(owner,c"preloaded",counter(owner,c"frontendReady"))
+        mark_time(owner,c"openStart")
+        App.open(owner,probe)
+    }
+}
+
+@export("leaf_defaults")
+pub fn leaf_defaults(raw: u64, action: u64) -> u64 {
+    provide { Launch } { Launch.standard(Launch.defaults()).raw }
+}
+
+@export("leaf_sources")
+pub fn library_sources(raw: u64, action: u64) -> u64 {
+    provide { Kit } {
+        let sources = Kit.list(Kit.array())
+        Kit.append(sources,caption(c"iCloud~com~apple~iBooks/Documents"))
+        Kit.append(sources,caption(c"com~apple~CloudDocs/Books"))
+        sources.raw
+    }
+}
+
+@export("leaf_launch")
+pub fn launch(raw: u64, action: u64, note: u64) {
+    provide { Kit, App, Books, Shelf, Views, Launch, Monitor, Messages, Covers, Dialog, Stream } {
+        let entered = App.nanos(8).to_f64() / 1000000.0
+        let owner = View { raw }
+        let app = App.shared(App.application())
+        let cls = Kit.lookup(c"Leaf")
+        bind_view(cls,c"leafDefaults",Views.leaf_defaults().raw(),c"@@:")
+        bind_view(cls,c"librarySources",Views.leaf_sources().raw(),c"@@:")
+        bind_view(cls,c"measureBook",Views.leaf_measure_book().raw(),c"v@:")
+        window_handlers(cls)
+        book_handlers(cls)
+        controller(cls)
+        message_handlers(cls)
+        index_handlers(cls)
+        dialog_handlers(cls)
+        backup_handlers(cls)
+        seed_library(owner)
+        Launch.menu(app.raw,raw)
+        let window = View { raw: Launch.window() }
+        assign(owner,c"window",window.raw)
+        Kit.release(window)
+        let created = App.nanos(8).to_f64() / 1000000.0
+        install_shelf_views(owner)
+        let env = Launch.environment(Launch.process_info(Launch.process()))
+        let testing = numeric(lookup_field(env,c"LEAF_EVAL")) != 0
+        let cached = Kit.count(member(owner,c"paths")) > 0
+        if cached { present_shelf(owner) } else { Shelf.scan(owner) }
+        let shown = App.nanos(8).to_f64() / 1000000.0
+        let token = lookup_field(env,c"LEAF_TRACE")
+        if token.raw != 0 {
+            if Covers.parse(Kit.alloc(Covers.uuid()),token) is .Some(uuid) {
+                Kit.release(uuid)
+                trace_launch(owner,token,entered,created,shown)
+                if testing { start_probe(owner,env,token) }
+            }
+        }
+        assign(owner,c"launchTrace",0)
+        if cached { Views.schedule(owner,Kit.selector(c"scan"),0,0.0) }
+        if testing { Launch.hide(window,0) }
+        else {
+            App.show(window,0)
+            Launch.activate(app,true)
+        }
+        let pending = member(owner,c"pending")
+        if pending.raw != 0 {
+            Dialog.import_files(owner,pending)
+            assign(owner,c"pending",0)
+        }
+        watch_memory(owner)
+        let cold = testing && numeric(lookup_field(env,c"LEAF_COLD")) != 0
+        set_count(owner,c"coldControl",if cold { 1 } else { 0 })
+        if !cold { schedule_warm(owner) }
+    }
+}
+
+priv fn launch_handlers(cls: View) needs { Views, Kit } {
+    bind_view(cls,c"applicationDidFinishLaunching:",Views.leaf_launch().raw(),c"v@:@")
+}

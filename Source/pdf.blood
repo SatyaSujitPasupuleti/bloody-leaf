@@ -1,0 +1,117 @@
+namespace reader
+
+// PDFKit is loaded once on first use. All objects passed across this boundary
+// are borrowed except the retained view returned to the application delegate.
+@repr(transparent) @derive(Copy) priv struct PdfObject { priv raw: u64 }
+@repr(C) @derive(Copy) priv struct PdfRect { x: f64, y: f64, width: f64, height: f64 }
+
+priv extern service Pdf {
+    fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen"
+    fn symbol(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn lookup(name: std.ffi.CStr) -> Option<PdfObject> = "objc_getClass"
+    @objc("alloc") fn alloc(cls: PdfObject) -> PdfObject
+    @objc("initWithFrame:") fn view(obj: PdfObject, move frame: PdfRect) -> PdfObject
+    @objc("setAutoresizingMask:") fn autoresize(view: PdfObject, mask: u64)
+    @objc("setHidden:") fn hide(view: PdfObject, hidden: bool)
+    @objc("initWithURL:") fn document(obj: PdfObject, url: PdfObject) -> Option<PdfObject>
+    @objc("release") fn release(doc: PdfObject)
+    @objc("isLocked") fn locked(doc: PdfObject) -> bool
+    @objc("pageCount") fn count(doc: PdfObject) -> i64
+    @objc("setDisplayMode:") fn mode(view: PdfObject, mode: i64)
+    @objc("setDocument:") fn set_document(view: PdfObject, doc: Option<PdfObject>)
+    @objc("document") fn current_document(view: PdfObject) -> Option<PdfObject>
+    @objc("setAutoScales:") fn scale(view: PdfObject, enabled: bool)
+    @objc("pageAtIndex:") fn page(doc: PdfObject, index: i64) -> Option<PdfObject>
+    @objc("goToPage:") fn jump(view: PdfObject, page: PdfObject)
+    @objc("currentPage") fn current_page(view: PdfObject) -> Option<PdfObject>
+    @objc("indexForPage:") fn index(doc: PdfObject, page: PdfObject) -> i64
+    @objc("goToNextPage:") fn next(view: PdfObject, sender: Option<PdfObject>)
+    @objc("goToPreviousPage:") fn previous(view: PdfObject, sender: Option<PdfObject>)
+}
+
+// The framework owns the exported notification constant for the life of the process.
+@export("leaf_pdf_load")
+pub fn pdf_load() -> u64 {
+    provide { Pdf } {
+        let handle = Pdf.load(c"/System/Library/Frameworks/PDFKit.framework/PDFKit", 5)
+        if handle == 0 { return 0 }
+        Pdf.symbol(handle, c"PDFViewPageChangedNotification")
+    }
+}
+
+@export("leaf_pdf_view")
+pub fn pdf_view(width: f64, height: f64) -> u64 {
+    provide { Pdf } {
+        let .Some(cls) = Pdf.lookup(c"PDFView") else { return 0 }
+        let rect = PdfRect { x: 0.0, y: 0.0, width, height: std.num.max(1.0, height - 70.0) }
+        let v = Pdf.view(Pdf.alloc(cls), move rect)
+        Pdf.autoresize(v, 18)
+        Pdf.hide(v, true)
+        v.raw
+    }
+}
+
+priv fn jump_to(v: PdfObject, doc: PdfObject, target: i64) needs { Pdf } {
+    let index = leafcore.step(target, 0, Pdf.count(doc))
+    if index < 0 { return }
+    if Pdf.page(doc, index) is .Some(page) { Pdf.jump(v, page) }
+}
+
+@export("leaf_pdf_open")
+pub fn pdf_open(raw: u64, url: u64, resume: i64) -> i64 {
+    provide { Pdf } {
+        let .Some(cls) = Pdf.lookup(c"PDFDocument") else { return 0 }
+        let .Some(doc) = Pdf.document(Pdf.alloc(cls), PdfObject { raw: url }) else { return 0 }
+        defer Pdf.release(doc)
+        if Pdf.locked(doc) || Pdf.count(doc) < 1 { return 0 }
+        let v = PdfObject { raw }
+        Pdf.mode(v, 0)
+        Pdf.set_document(v, .Some(doc))
+        Pdf.hide(v, false)
+        Pdf.scale(v, true)
+        jump_to(v, doc, resume)
+        1
+    }
+}
+
+@export("leaf_pdf_jump")
+pub fn pdf_jump(raw: u64, target: i64) {
+    provide { Pdf } {
+        let v = PdfObject { raw }
+        if Pdf.current_document(v) is .Some(doc) { jump_to(v, doc, target) }
+    }
+}
+
+@export("leaf_pdf_turn")
+pub fn pdf_turn(raw: u64, direction: i64) {
+    provide { Pdf } {
+        let v = PdfObject { raw }
+        if direction > 0 { Pdf.next(v, .None) }
+        else if direction < 0 { Pdf.previous(v, .None) }
+    }
+}
+
+@export("leaf_pdf_close")
+pub fn pdf_close(raw: u64) {
+    provide { Pdf } {
+        let v = PdfObject { raw }
+        Pdf.hide(v, true)
+        Pdf.set_document(v, .None)
+    }
+}
+
+@repr(C) @derive(Copy) pub struct PdfPosition { index: i64, percent: i64 }
+
+@export("leaf_pdf_position")
+pub fn pdf_position(raw: u64) -> PdfPosition {
+    provide { Pdf } {
+        let v = PdfObject { raw }
+        let missing = PdfPosition { index: -1, percent: 0 }
+        let .Some(doc) = Pdf.current_document(v) else { return missing }
+        let .Some(page) = Pdf.current_page(v) else { return missing }
+        let index = Pdf.index(doc, page)
+        let count = Pdf.count(doc)
+        if index < 0 || index >= count { return missing }
+        PdfPosition { index, percent: leafcore.progress(index, 100, count) }
+    }
+}

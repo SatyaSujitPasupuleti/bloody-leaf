@@ -1,0 +1,67 @@
+namespace reader
+
+// ImageIO decodes at thumbnail size. Only UUID filenames travel between
+// the cache and the reader. Never turn arbitrary URL paths into file reads.
+priv extern service Covers {
+    @objc("stringByDeletingPathExtension") fn stem(path: View) -> View
+    fn directories(kind: u64, domain: u64, expand: bool) -> View = "NSSearchPathForDirectoriesInDomains"
+    fn source(url: View, options: u64) -> u64 = "CGImageSourceCreateWithURL"
+    fn thumbnail(source: u64, index: u64, options: View) -> u64 = "CGImageSourceCreateThumbnailAtIndex"
+    fn destination(url: View, kind: View, count: u64, options: u64) -> u64 = "CGImageDestinationCreateWithURL"
+    fn add(destination: u64, image: u64, options: View) = "CGImageDestinationAddImage"
+    fn finish(destination: u64) -> bool = "CGImageDestinationFinalize"
+    fn release(obj: u64) = "CFRelease"
+    @objc_class("NSObject") fn object() -> View
+    @objc("URL") fn url(request: View) -> View
+    @objc("lastPathComponent") fn last(url: View) -> View
+    @objc_class("NSUUID") fn uuid() -> View
+    @objc("initWithUUIDString:") fn parse(obj: View, text: View) -> Option<View>
+    @objc_class("NSData") fn data() -> View
+    @objc("dataWithContentsOfFile:") fn load(cls: View, path: View) -> Option<View>
+}
+
+priv fn covers_directory() -> View needs { Kit, Views, Stream, Xml, Covers } {
+    let key = Kit.selector(c"leafCoverDirectory")
+    let cls = Covers.object()
+    let cached = Views.associated(cls.raw,key)
+    if cached != 0 { return View { raw: cached } }
+    let folders = Covers.directories(13,1,true)
+    let base = Kit.component(Kit.at(folders,0),caption(c"local.blood.Leaf/Covers"))
+    let _ = Stream.mkdir(Xml.manager(Xml.files()),Node { raw: base.raw },true,0,0)
+    Views.associate(cls.raw,key,base.raw,769)
+    base
+}
+
+@export("leaf_art_directory")
+pub fn cover_directory() -> u64 {
+    provide { Kit, Views, Stream, Xml, Covers } { covers_directory().raw }
+}
+
+priv fn make_cover(path: View) -> View needs { App, Kit, Books, Messages, Views, Covers, Stream, Xml, Shelf } {
+    let none = View { raw: 0 }
+    if path.raw == 0 || Kit.length(path) == 0 { return none }
+    let src = Covers.source(Books.url(Books.urls(),path),0)
+    if src == 0 { return none }
+    let opts = Kit.map(Kit.dictionary())
+    let yes = Messages.boolean(Kit.number(),true)
+    Kit.put(opts,yes,constant(c"kCGImageSourceCreateThumbnailFromImageAlways"))
+    Kit.put(opts,yes,constant(c"kCGImageSourceCreateThumbnailWithTransform"))
+    Kit.put(opts,Kit.integer(Kit.number(),480),constant(c"kCGImageSourceThumbnailMaxPixelSize"))
+    let image = Covers.thumbnail(src,0,opts)
+    Covers.release(src)
+    if image == 0 { return none }
+    let uuid = Stream.identifier(Stream.uuid(Stream.uuid_class()))
+    let name = Shelf.concat(View { raw: uuid.raw },caption(c".jpg"))
+    let url = Books.url(Books.urls(),Kit.component(covers_directory(),name))
+    let dst = Covers.destination(url,caption(c"public.jpeg"),1,0)
+    let ok = false
+    if dst != 0 {
+        let settings = Kit.map(Kit.dictionary())
+        Kit.put(settings,App.real(Kit.number(),0.85),constant(c"kCGImageDestinationLossyCompressionQuality"))
+        Covers.add(dst,image,settings)
+        ok = Covers.finish(dst)
+        Covers.release(dst)
+    }
+    Covers.release(image)
+    if ok { name } else { none }
+}

@@ -1,0 +1,151 @@
+{
+  "status": "BASELINE",
+  "created": "2026-12-27T22:54:51.214883-05:00",
+  "macOS": "27.0.1",
+  "arch": "arm64",
+  "versions": {
+    "Leaf": "2",
+    "Books": "6655"
+  },
+  "samples": [
+    {
+      "helpers": 4,
+      "attributed_mib": 185.01937866210938,
+      "launch_ms": 310.86204166786047,
+      "app": "Leaf",
+      "main_rss_mib": 117.8125,
+      "main_mib": 65.5479507446289,
+      "main_cpu_ms": 457.3399583333333,
+      "unreadable": 0,
+      "peak_main_mib": 68.0323486328125,
+      "pair": 1
+    },
+    {
+      "helpers": 2,
+      "attributed_mib": 234.15835571289062,
+      "launch_ms": 839.7935833272641,
+      "app": "Books",
+      "main_rss_mib": 301.5625,
+      "main_mib": 227.82938385009766,
+      "main_cpu_ms": 4631.072333333333,
+      "unreadable": 0,
+      "peak_main_mib": 236.34500885009766,
+      "pair": 1
+    },
+    {
+      "helpers": 2,
+      "attributed_mib": 214.01770782470703,
+      "launch_ms": 361.9561250015977,
+      "app": "Books",
+      "main_rss_mib": 307.453125,
+      "main_mib": 206.84496307373047,
+      "main_cpu_ms": 3706.182375,
+      "unreadable": 0,
+      "peak_main_mib": 219.09496307373047,
+      "pair": 2
+    },
+    {
+      "helpers": 4,
+      "attributed_mib": 193.95690155029297,
+      "launch_ms": 145.27637499850243,
+      "app": "Leaf",
+      "main_rss_mib": 105.765625,
+      "main_mib": 56.56355285644531,
+      "main_cpu_ms": 390.8274166666667,
+      "unreadable": 0,
+      "peak_main_mib": 67.89167785644531,
+      "pair": 2
+    },
+    {
+      "helpers": 4,
+      "attributed_mib": 157.08194732666016,
+      "launch_ms": 117.68149999988964,
+      "app": "Leaf",
+      "main_rss_mib": 101.265625,
+      "main_mib": 57.9073486328125,
+      "main_cpu_ms": 282.618875,
+      "unreadable": 0,
+      "peak_main_mib": 67.8448486328125,
+      "pair": 3
+    },
+    {
+      "helpers": 2,
+      "attributed_mib": 228.79895782470703,
+      "launch_ms": 679.3468750038301,
+      "app": "Books",
+      "main_rss_mib": 288.59375,
+      "main_mib": 221.65746307373047,
+      "main_cpu_ms": 4596.414375,
+      "unreadable": 0,
+      "peak_main_mib": 225.07933807373047,
+      "pair": 3
+    },
+    {
+      "helpers": 2,
+      "attributed_mib": 223.58023071289062,
+      "launch_ms": 309.15883333364036,
+      "app": "Books",
+      "main_rss_mib": 291.875,
+      "main_mib": 216.43873596191406,
+      "main_cpu_ms": 3665.636125,
+      "unreadable": 0,
+      "peak_main_mib": 234.03246307373047,
+      "pair": 4
+    },
+    {
+      "helpers": 4,
+      "attributed_mib": 162.97252655029297,
+      "launch_ms": 281.0564583342057,
+      "app": "Leaf",
+      "main_rss_mib": 119.3125,
+      "main_mib": 65.51667785644531,
+      "main_cpu_ms": 368.8301666666667,
+      "unreadable": 0,
+      "peak_main_mib": 67.21980285644531,
+      "pair": 4
+    },
+    {
+      "helpers": 4,
+      "attributed_mib": 154.19134521484375,
+      "launch_ms": 136.5525416622404,
+      "app": "Leaf",
+      "main_rss_mib": 93.25,
+      "main_mib": 55.21980285644531,
+      "main_cpu_ms": 311.0645833333333,
+      "unreadable": 0,
+      "peak_main_mib": 66.96980285644531,
+      "pair": 5
+    },
+    {
+      "helpers": 2,
+      "attributed_mib": 244.40830993652344,
+      "launch_ms": 467.5713333344902,
+      "app": "Books",
+      "main_rss_mib": 254.9375,
+      "main_mib": 237.25121307373047,
+      "main_cpu_ms": 4317.318625,
+      "unreadable": 0,
+      "peak_main_mib": 237.46996307373047,
+      "pair": 5
+    }
+  ],
+  "median": {
+    "Leaf": {
+      "launch_ms": 145.28,
+      "main_mib": 57.91,
+      "attributed_mib": 162.97,
+      "peak_main_mib": 67.84,
+      "main_cpu_ms": 368.83,
+      "main_rss_mib": 105.77
+    },
+    "Books": {
+      "launch_ms": 467.57,
+      "main_mib": 221.66,
+      "attributed_mib": 228.8,
+      "peak_main_mib": 234.03,
+      "main_cpu_ms": 4317.32,
+      "main_rss_mib": 291.88
+    }
+  },
+  "alerts": []
+}

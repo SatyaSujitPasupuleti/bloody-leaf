@@ -1,0 +1,381 @@
+namespace reader
+
+// All worker requests retain immutable paths and a copy of the requested
+// chapter index. The main thread is the only writer of roots and records.
+priv extern service Books {
+    fn expand(path: u64, memory: u64) -> ArchiveRoot = "leaf_expand"
+    fn manifest(root: u64, memory: u64, info: u64) = "leaf_manifest"
+    fn weights(info: u64) = "leaf_weights"
+    fn payload(info: u64, index: i64, output: u64) -> i64 = "leaf_chapter"
+    fn state(record: u64, out: u64) = "leaf_reading_state"
+    fn load() -> u64 = "leaf_pdf_load"
+    fn viewer(width: f64, height: f64) -> u64 = "leaf_pdf_view"
+    fn open(pdf: u64, url: u64, index: i64) -> i64 = "leaf_pdf_open"
+    fn position(pdf: u64) -> PdfPosition = "leaf_pdf_position"
+    fn read_pointer(@ptr mut slot: [u64], src: u64, count: u64) -> u64 = "memcpy"
+    @objc_class("NSFileManager") fn fm() -> View
+    @objc("defaultManager") fn manager(cls: View) -> View
+    @objc("attributesOfItemAtPath:error:") fn attrs(fm: View, path: View, error: u64) -> Option<View>
+    @objc("fileModificationDate") fn date(attrs: View) -> u64
+    @objc("fileType") fn kind(attrs: View) -> u64
+    @objc("fileSize") fn size(attrs: View) -> u64
+    @objc("pathExtension") fn ext(path: View) -> View
+    @objc("lowercaseString") fn lower(obj: View) -> View
+    @objc_class("NSURL") fn urls() -> View
+    @objc("fileURLWithPath:") fn url(cls: View, path: View) -> View
+    @objc("resourceValuesForKeys:error:") fn attrs_for(url: View, keys: View, error: u64) -> Option<View>
+    @objc("startDownloadingUbiquitousItemAtURL:error:") fn download(fm: View, url: View, @ptr mut err: [u64]) -> bool
+    @objc("localizedDescription") fn description(error: View) -> View
+    @objc_class("NSDate") fn dates() -> View
+    @objc("timeIntervalSince1970") fn time(date: View) -> f64
+    @objc("date") fn now(cls: View) -> View
+    @objc_class("NSMutableSet") fn sets() -> View
+    @objc("set") fn set(cls: View) -> View
+    @objc("containsObject:") fn contains(set: View, key: View) -> bool
+    @objc("removeObject:") fn remove(set: View, key: View)
+    @objc("startWeb") fn start(owner: View)
+    @objc("addObjectsFromArray:") fn append(list: View, items: View)
+    @objc("arrayForKey:") fn list(defaults: View, key: View) -> Option<View>
+    @objc("replyToOpenOrPrint:") fn reply(app: View, code: u64)
+}
+
+// Foundation exports constant objects as addresses of pointer-sized slots.
+priv fn object_at(address: u64) -> View needs { Books } {
+    if address == 0 { return View { raw: 0 } }
+    let slot: [u64; 1] = [0u64]
+    let _ = Books.read_pointer(mut slot,address,8)
+    View { raw: slot[0] }
+}
+priv fn constant(name: std.ffi.CStr) -> View needs { Books, Views } {
+    object_at(Views.symbol(-2,name))
+}
+priv fn file_manager() -> View needs { Books } { Books.manager(Books.fm()) }
+priv fn timestamp(path: View) -> View needs { Books } {
+    if Books.attrs(file_manager(),path,0) is .Some(attrs) { View { raw: Books.date(attrs) } }
+    else { View { raw: 0 } }
+}
+priv fn book_state(record: View) -> View needs { Kit, Books } {
+    let data = Kit.map(Kit.dictionary())
+    Books.state(record.raw,data.raw)
+    data
+}
+priv fn payload_for(info: View, index: i64) -> View needs { Kit, Books } {
+    let output = Kit.map(Kit.dictionary())
+    if Books.payload(info.raw,index,output.raw) != 0 { output } else { View { raw: 0 } }
+}
+priv fn item_count(list: View) -> i64 needs { Kit } {
+    if list.raw == 0 { 0 } else { Kit.count(list) }
+}
+priv fn show_chapter(owner: View, requested: i64, token: u64) needs { App, Kit, Books, Messages } {
+    let active = member(owner,c"active")
+    let info = record_for(owner,c"roots",active)
+    let pages = lookup_field(info,c"pages")
+    let count = item_count(pages)
+    let index = leafcore.step(requested,0,count)
+    if index < 0 {
+        if token == 0 {
+            assign(owner,c"active",0)
+            App.send(owner,caption(c"fail"),caption(c"No readable chapters. Check the iCloud download or open protected titles in Apple Books."))
+        }
+        return
+    }
+    let cached = lookup_field(info,c"first")
+    let payload = cached
+    if cached.raw == 0 || numeric(lookup_field(cached,c"i")) != index { payload = payload_for(info,index) }
+    let html = lookup_field(payload,c"html")
+    if html.raw == 0 {
+        if token == 0 { App.send(owner,caption(c"fail"),caption(c"Chapter unavailable. Check your download or open protected books in Apple Books.")) }
+        return
+    }
+    let output = Kit.map(Kit.dictionary())
+    put_field(output,c"html",html)
+    put_field(output,c"css",lookup_field(payload,c"css"))
+    put_field(output,c"i",Kit.integer(Kit.number(),index))
+    if token != 0 {
+        put_field(output,c"token",View { raw: token })
+        App.send(owner,caption(c"chapterPreview"),output)
+        return
+    }
+    // Release the cached payload only once the output dictionary owns it.
+    if cached.raw != 0 { Messages.remove(info,caption(c"first")) }
+    set_count(owner,c"index",index)
+    let record = record_for(owner,c"records",active)
+    if numeric(lookup_field(record,c"index")) != index {
+        put_field(record,c"offset",Kit.integer(Kit.number(),0))
+        Messages.remove(record,caption(c"anchor"))
+    }
+    put_field(record,c"index",Kit.integer(Kit.number(),index))
+    put_field(output,c"count",Kit.integer(Kit.number(),count))
+    put_field(output,c"names",lookup_field(info,c"names"))
+    put_field(output,c"files",View { raw: App.value(pages,caption(c"lastPathComponent")) })
+    put_field(output,c"record",book_state(record))
+    App.send(owner,caption(c"chapter"),output)
+}
+@export("leaf_show_chapter")
+pub fn navigate_chapter(raw: u64, action: u64, page: i64, preview: u64) {
+    provide { App, Kit, Books, Messages } { show_chapter(View { raw },page,preview) }
+}
+
+priv fn prepare(owner: View, path: View) needs { App, Kit, Messages, Books, Views } {
+    if record_for(owner,c"roots",path).raw != 0 { return }
+    let parsing = member(owner,c"parsing")
+    if parsing.raw == 0 {
+        parsing = Books.set(Books.sets())
+        assign(owner,c"parsing",parsing.raw)
+    }
+    if Books.contains(parsing,path) { return }
+    Kit.append(parsing,path)
+    let request = Kit.map(Kit.dictionary())
+    let speculative = same_value(member(owner,c"candidate"),path)
+    put_field(request,c"path",path)
+    put_field(request,c"preview",Messages.boolean(Kit.number(),speculative))
+    put_field(request,c"index",lookup_field(record_for(owner,c"records",path),c"index"))
+    if speculative { enqueue(owner,c"leafPrefetch",c"parseBook:",request,25) }
+    else { enqueue(owner,c"leafOpen",c"parseBook:",request,25) }
+}
+
+@export("leaf_parse_book")
+pub fn parse_book(raw: u64, action: u64, data: u64) {
+    provide { Books, Kit, Messages } {
+        let request = View { raw: data }
+        let path = lookup_field(request,c"path")
+        let first = numeric(lookup_field(request,c"index"))
+        let stamp = timestamp(path)
+        let memory = Kit.map(Kit.dictionary())
+        let archive = Books.expand(path.raw,memory.raw)
+        let root = View { raw: archive.root }
+        if root.raw == 0 || !named(root,c"/LeafArchive") { memory = View { raw: 0 } }
+        let info = Kit.map(Kit.dictionary())
+        Books.manifest(root.raw,memory.raw,info.raw)
+        put_field(info,c"memory",memory)
+        put_field(info,c"root",root)
+        put_field(info,c"temporary",Messages.boolean(Kit.number(),archive.temporary != 0))
+        Books.weights(info.raw)
+        put_field(info,c"stamp",stamp)
+        if first >= 0 && first < item_count(lookup_field(info,c"pages")) {
+            let payload = payload_for(info,first)
+            let html = lookup_field(payload,c"html")
+            if html.raw != 0 && Kit.length(html) < 2000000 { put_field(info,c"first",payload) }
+        }
+        put_field(request,c"info",info)
+        Messages.deliver(View { raw },Kit.selector(c"bookParsed:"),request,false)
+    }
+}
+
+@export("leaf_parsed")
+pub fn book_parsed(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Messages } {
+        let owner = View { raw }
+        let request = View { raw: data }
+        let path = lookup_field(request,c"path")
+        let info = lookup_field(request,c"info")
+        Books.remove(member(owner,c"parsing"),path)
+        Kit.put(member(owner,c"roots"),info,path)
+        if numeric(lookup_field(request,c"preview")) != 0 {
+            set_count(owner,c"predicting",0)
+            if item_count(lookup_field(info,c"pages")) == 0 && same_value(member(owner,c"candidate"),path) { App.forget(owner) }
+        }
+        if counter(owner,c"frontendReady") != 0 && same_value(member(owner,c"active"),path) {
+            show_chapter(owner,numeric(lookup_field(record_for(owner,c"records",path),c"index")),0)
+        }
+    }
+}
+
+@export("leaf_drop_candidate")
+pub fn drop_candidate(raw: u64, action: u64) {
+    provide { App, Kit, Messages, Views } {
+        let owner = View { raw }
+        let path = member(owner,c"candidate")
+        if path.raw == 0 { return }
+        let info = record_for(owner,c"roots",path)
+        let directory = lookup_field(info,c"root")
+        if directory.raw != 0 && numeric(lookup_field(info,c"temporary")) != 0 {
+            enqueue(owner,c"leafCleanup",c"deleteTemp:",directory,17)
+        }
+        Messages.remove(member(owner,c"roots"),path)
+        assign(owner,c"candidate",0)
+    }
+}
+
+@export("leaf_cleanup")
+pub fn cleanup_temp(raw: u64, action: u64, data: u64) {
+    provide { Xml, Stream } {
+        let path = Node { raw: data }
+        let base = Xml.concat(Xml.resolve(Stream.temp()),literal(c"/"))
+        if xml_prefix(path,base) { let _ = Stream.remove(Xml.manager(Xml.files()),path,0) }
+    }
+}
+
+@export("leaf_predict")
+pub fn predict(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Views, Messages } {
+        let owner = View { raw }
+        let path = View { raw: data }
+        if data == 0 || state(owner,c"active") != 0 || state(owner,c"requested") != 0 || counter(owner,c"predicting") != 0 { return }
+        if record_for(owner,c"roots",path).raw != 0 || !named(Books.lower(Books.ext(path)),c"epub") { return }
+        let parsing = member(owner,c"parsing")
+        if (parsing.raw != 0 && Books.contains(parsing,path)) || Books.contains(member(owner,c"indexing"),path) { return }
+        if numeric(lookup_field(record_for(owner,c"records",path),c"remote")) != 0 { return }
+        let .Some(attrs) = Books.attrs(file_manager(),path,0) else { return }
+        if Books.size(attrs) > 16777216 || !same_value(View { raw: Books.kind(attrs) },constant(c"NSFileTypeRegular")) { return }
+        let keys = Kit.list(Kit.array())
+        let local = constant(c"NSURLVolumeIsLocalKey")
+        let status = constant(c"NSURLUbiquitousItemDownloadingStatusKey")
+        if local.raw == 0 || status.raw == 0 { return }
+        Kit.append(keys,local)
+        Kit.append(keys,status)
+        let .Some(props) = Books.attrs_for(Books.url(Books.urls(),path),keys,0) else { return }
+        let .Some(is_local) = Kit.get(props,local) else { return }
+        if Kit.value(is_local) == 0 { return }
+        if Kit.get(props,status) is .Some(value) {
+            if same_value(value,constant(c"NSURLUbiquitousItemDownloadingStatusNotDownloaded")) { return }
+        }
+        App.forget(owner)
+        assign(owner,c"candidate",data)
+        set_count(owner,c"predicting",1)
+        prepare(owner,path)
+    }
+}
+
+priv fn pdf_progress(owner: View, notify: bool) needs { App, Kit, Books, Messages } {
+    let active = member(owner,c"active")
+    let pdf = member(owner,c"pdf")
+    if active.raw == 0 || counter(owner,c"startingPDF") != 0 || pdf.raw == 0 || App.hidden(pdf) { return }
+    let pos = Books.position(pdf.raw)
+    if pos.index < 0 { return }
+    let record = record_for(owner,c"records",active)
+    let index = Kit.integer(Kit.number(),pos.index)
+    put_field(record,c"index",index)
+    put_field(record,c"percent",Kit.integer(Kit.number(),pos.percent))
+    App.send(owner,caption(c"pdfPosition"),index)
+    Messages.save(owner)
+    if notify { Messages.backup(owner,active,false) }
+}
+
+@export("leaf_pdf_moved")
+pub fn pdf_moved(raw: u64, action: u64, note: u64) {
+    provide { App, Kit, Books, Messages } { pdf_progress(View { raw },note != 0) }
+}
+
+priv fn open_pdf(owner: View, path: View, record: View) needs { App, Kit, Books, Shelf, Messages } {
+    let pdf = member(owner,c"pdf")
+    if pdf.raw == 0 {
+        let notification = object_at(Books.load())
+        if notification.raw != 0 {
+            let size = Kit.bounds(member(owner,c"web"))
+            pdf = View { raw: Books.viewer(size.w,size.h) }
+        }
+        if pdf.raw == 0 {
+            assign(owner,c"active",0)
+            App.send(owner,caption(c"fail"),caption(c"Could not load the system PDF viewer."))
+            return
+        }
+        assign(owner,c"pdf",pdf.raw)
+        Kit.attach(App.content(window_of(owner)),pdf)
+        Kit.release(pdf)
+        Shelf.subscribe(Shelf.center(Shelf.notifications()),owner,Kit.selector(c"pdfMoved:"),notification,pdf)
+    }
+    set_count(owner,c"startingPDF",1)
+    let opened = Books.open(pdf.raw,Books.url(Books.urls(),path).raw,numeric(lookup_field(record,c"index")))
+    set_count(owner,c"startingPDF",0)
+    if opened == 0 {
+        assign(owner,c"active",0)
+        App.send(owner,caption(c"fail"),caption(c"This PDF is locked or unavailable."))
+        return
+    }
+    App.send(owner,caption(c"paper"),book_state(record))
+    pdf_progress(owner,false)
+}
+
+@export("leaf_open_book")
+pub fn open_book(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Messages, Shelf, Views, Monitor } {
+        let owner = View { raw }
+        let path = View { raw: data }
+        if data == 0 { return }
+        if state(owner,c"gestureMonitor") == 0 { install_input(owner) }
+        if same_value(member(owner,c"candidate"),path) {
+            let cached = record_for(owner,c"roots",path)
+            let stamp = lookup_field(cached,c"stamp")
+            if cached.raw != 0 && (stamp.raw == 0 || !same_value(stamp,timestamp(path))) { App.forget(owner) }
+            else {
+                set_count(owner,c"hit",if cached.raw != 0 { 1 } else { 0 })
+                assign(owner,c"candidate",0)
+            }
+        }
+        let record = record_for(owner,c"records",path)
+        if record.raw == 0 { return }
+        if numeric(lookup_field(record,c"remote")) != 0 {
+            let error = [0u64]
+            let _ = Books.download(file_manager(),Books.url(Books.urls(),path),mut error)
+            let message = if error[0] != 0 { Books.description(View { raw: error[0] }) }
+                else { caption(c"Download requested. Refresh the library when iCloud finishes.") }
+            App.send(owner,caption(c"fail"),message)
+            return
+        }
+        let ext = Books.lower(Books.ext(path))
+        if counter(owner,c"frontendReady") == 0 {
+            assign(owner,c"requested",data)
+            if named(ext,c"epub") { prepare(owner,path) }
+            Books.start(owner)
+            return
+        }
+        assign(owner,c"active",data)
+        put_field(record,c"date",App.real(Kit.number(),Books.time(Books.now(Books.dates()))))
+        Messages.save(owner)
+        if named(ext,c"pdf") { open_pdf(owner,path,record) }
+        else if record_for(owner,c"roots",path).raw != 0 { show_chapter(owner,numeric(lookup_field(record,c"index")),0) }
+        else { prepare(owner,path) }
+    }
+}
+
+priv fn import_books(owner: View, files: View) needs { App, Kit, Books, Shelf } {
+    let defaults = Shelf.defaults(owner)
+    let key = caption(c"imports")
+    let all = Kit.list(Kit.array())
+    if Books.list(defaults,key) is .Some(previous) { Books.append(all,previous) }
+    for i in 0i64..Kit.count(files) {
+        let path = Kit.at(files,i)
+        if !Books.contains(all,path) { Kit.append(all,path) }
+    }
+    Kit.put(defaults,all,key)
+    Shelf.scan(owner)
+    if Kit.count(files) == 1 { App.open(owner,Kit.at(files,0)) }
+}
+@export("leaf_import")
+pub fn import_files(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Shelf } { import_books(View { raw },View { raw: data }) }
+}
+
+@export("leaf_files")
+pub fn open_files(raw: u64, action: u64, app: u64, data: u64) {
+    provide { App, Kit, Books, Shelf } {
+        let owner = View { raw }
+        let files = View { raw: data }
+        if state(owner,c"paths") != 0 {
+            cancel_idle(owner)
+            App.show(window_of(owner),0)
+            import_books(owner,files)
+        } else {
+            let pending = member(owner,c"pending")
+            if pending.raw == 0 {
+                pending = Kit.list(Kit.array())
+                assign(owner,c"pending",pending.raw)
+            }
+            Books.append(pending,files)
+        }
+        Books.reply(View { raw: app },0)
+    }
+}
+
+priv fn book_handlers(cls: View) needs { Kit, Views } {
+    bind_view(cls,c"chapter:preview:",Views.leaf_show_chapter().raw(),c"v@:q@")
+    bind_view(cls,c"parseBook:",Views.leaf_parse_book().raw(),c"v@:@")
+    bind_view(cls,c"bookParsed:",Views.leaf_parsed().raw(),c"v@:@")
+    bind_view(cls,c"forgetCandidate",Views.leaf_drop_candidate().raw(),c"v@:")
+    bind_view(cls,c"deleteTemp:",Views.leaf_cleanup().raw(),c"v@:@")
+    bind_view(cls,c"predict:",Views.leaf_predict().raw(),c"v@:@")
+    bind_view(cls,c"pdfMoved:",Views.leaf_pdf_moved().raw(),c"v@:@")
+    bind_view(cls,c"openBook:",Views.leaf_open_book().raw(),c"v@:@")
+    bind_view(cls,c"importFiles:",Views.leaf_import().raw(),c"v@:@")
+}

@@ -1,0 +1,192 @@
+namespace reader
+
+// Leaf stores one coordinated property list per edition. Neither the name
+// nor the payload includes a title or an absolute library path.
+priv extern service Backup {
+    fn digest(address: u64, length: u32, @ptr mut output: [u8]) -> u64 = "CC_SHA256"
+    fn snapshot(record: u64, out: u64, now: f64) = "leaf_snapshot"
+    fn valid(data: u64) -> i64 = "leaf_valid_position"
+    fn restore(data: u64, record: u64) -> i64 = "leaf_restore"
+    fn accessor(data: u64, url: u64, write: bool) = "leaf_position_access"
+    @objc("dataUsingEncoding:") fn encode(string: View, encoding: u64) -> View
+    @objc("numberWithUnsignedLongLong:") fn unsigned(cls: View, value: u64) -> View
+    @objc("URLByDeletingLastPathComponent") fn parent(url: View) -> View
+    @objc("createDirectoryAtURL:withIntermediateDirectories:attributes:error:") fn mkdir(fm: View, url: View, parents: bool, attrs: u64, err: u64) -> bool
+    @objc_class("NSFileCoordinator") fn coordinator() -> View
+    @objc("initWithFilePresenter:") fn init(obj: View, presenter: u64) -> View
+    @objc("coordinateReadingItemAtURL:options:error:byAccessor:") fn read(coordinator: View, url: View, options: u64, err: u64, block: u64)
+    @objc("coordinateWritingItemAtURL:options:error:byAccessor:") fn write(coordinator: View, url: View, options: u64, err: u64, block: u64)
+    @objc("dictionaryWithContentsOfURL:") fn load(cls: View, url: View) -> u64
+    @objc("writeToURL:atomically:") fn save(record: View, url: View, atomic: bool) -> bool
+    @objc_class("NSDateFormatter") fn formatter() -> View
+    @objc("localizedStringFromDate:dateStyle:timeStyle:") fn format(cls: View, date: View, style: u64, time: u64) -> View
+    @objc("dateWithTimeIntervalSince1970:") fn date(cls: View, timestamp: f64) -> View
+}
+
+priv fn identity_for(record: View, path: View) -> View needs { Kit, Shelf, Covers, Xml, Backup } {
+    let fingerprint = lookup_field(record,c"fingerprint")
+    if fingerprint.raw != 0 { return fingerprint }
+    let bytes = Backup.unsigned(Kit.number(),file_size(Node { raw: path.raw }))
+    Shelf.concat(Shelf.concat(Covers.last(path),caption(c":")),Shelf.text(bytes))
+}
+priv fn backup_url(identity: View) -> View needs { Kit, Books, Shelf, Indexer, Backup, Xml, Stream, ArchiveSink } {
+    let base = Kit.component(Indexer.home(),caption(c"Library/Mobile Documents/com~apple~CloudDocs"))
+    if !Indexer.exists(file_manager(),base) { return View { raw: 0 } }
+    let data = Backup.encode(identity,4)
+    let digest: [u8; 32] = [0u8; 32]
+    let _ = Backup.digest(Stream.bytes(Node { raw: data.raw }),Kit.length(data).to_u32(),mut digest)
+    let table = b"0123456789abcdef"
+    let name: [u8; 64] = [0u8; 64]
+    for i in 0u64..32 {
+        name[2*i] = table[(digest[i] >> 4).to_u64()]
+        name[2*i+1] = table[(digest[i] & 15).to_u64()]
+    }
+    let bytes = ArchiveSink.copy(ArchiveSink.data(),name,64)
+    let .Some(text) = Xml.decode_text(Xml.alloc(Xml.string()),bytes,4) else { return View { raw: 0 } }
+    let file = Shelf.concat(View { raw: Xml.auto(text).raw },caption(c".plist"))
+    Books.url(Books.urls(),Kit.component(Kit.component(base,caption(c"Leaf/Positions")),file))
+}
+
+@export("leaf_position_access")
+pub fn position_access(data: u64, location: u64, write: bool) {
+    provide { Kit, Backup, Messages } {
+        let job = View { raw: data }
+        let url = View { raw: location }
+        let existing = View { raw: Backup.load(Messages.dictionary(),url) }
+        let valid = Backup.valid(existing.raw) != 0
+        if !write {
+            if valid { put_field(job,c"snapshot",existing) }
+            return
+        }
+        let snapshot = lookup_field(job,c"snapshot")
+        if Backup.valid(snapshot.raw) == 0 { return }
+        if valid && Messages.double(lookup_field(existing,c"time")) > Messages.double(lookup_field(snapshot,c"time")) { return }
+        if Backup.save(snapshot,url,true) { put_field(job,c"saved",Messages.boolean(Kit.number(),true)) }
+    }
+}
+
+// The coordinator invokes its accessor synchronously. The job remains
+// retained by its operation for the entire call.
+priv fn coordinate_backup(job: View, url: View, write: bool) needs { Kit, Backup, Dialog, Monitor, Views, Books } {
+    if url.raw == 0 { return }
+    if write {
+        if !Backup.mkdir(file_manager(),Backup.parent(url),true,0,0) { return }
+    } else {
+        let key = constant(c"NSURLUbiquitousItemDownloadingStatusKey")
+        if key.raw != 0 {
+            let keys = Kit.list(Kit.array())
+            Kit.append(keys,key)
+            if Books.attrs_for(url,keys,0) is .Some(values) {
+                if Kit.get(values,key) is .Some(status) {
+                    if same_value(status,constant(c"NSURLUbiquitousItemDownloadingStatusNotDownloaded")) {
+                        let error = [0u64]
+                        let _ = Books.download(file_manager(),url,mut error)
+                        return
+                    }
+                }
+            }
+        }
+    }
+    let coord = Backup.init(Kit.alloc(Backup.coordinator()),0)
+    let data = job.raw
+    let block = Dialog.callback({ item => Backup.accessor(data,item,write) })
+    if write { Backup.write(coord,url,8,0,objc.address(block)) }
+    else { Backup.read(coord,url,0,0,objc.address(block)) }
+    Monitor.release(objc.take(move block))
+    Kit.release(coord)
+}
+
+@export("leaf_position_io")
+pub fn position_io(raw: u64, action: u64, data: u64) {
+    provide { Kit, Books, Shelf, Indexer, Backup, Xml, Stream, ArchiveSink, Dialog, Monitor, Views, Messages } {
+        let job = View { raw: data }
+        let url = backup_url(lookup_field(job,c"identity"))
+        let write = lookup_field(job,c"snapshot").raw != 0
+        coordinate_backup(job,url,write)
+        if !write || numeric(lookup_field(job,c"manual")) != 0 || numeric(lookup_field(job,c"saved")) == 0 {
+            Messages.deliver(View { raw },Kit.selector(c"positionReady:"),job,false)
+        }
+    }
+}
+
+priv fn position_job(owner: View, path: View, write: bool, manual: bool) needs { App, Kit, Books, Views, Messages, Shelf, Xml, Backup, Covers } {
+    if path.raw == 0 || state(owner,c"probeBook") != 0 { return }
+    let record = record_for(owner,c"records",path)
+    if record.raw == 0 || (write && !manual && numeric(lookup_field(record,c"backup")) == 0) { return }
+    let job = Kit.map(Kit.dictionary())
+    put_field(job,c"path",path)
+    put_field(job,c"manual",Messages.boolean(Kit.number(),manual))
+    put_field(job,c"write",Messages.boolean(Kit.number(),write))
+    if write {
+        let snapshot = Kit.map(Kit.dictionary())
+        Backup.snapshot(record.raw,snapshot.raw,Books.time(Books.now(Books.dates())))
+        if Backup.valid(snapshot.raw) == 0 {
+            if manual { App.send(owner,caption(c"notice"),caption(c"Read a page first, then save your place.")) }
+            return
+        }
+        put_field(job,c"snapshot",snapshot)
+    }
+    put_field(job,c"identity",identity_for(record,path))
+    enqueue(owner,c"leafPositionQueue",c"positionIO:",job,17)
+}
+
+@export("leaf_backup")
+pub fn backup_position(raw: u64, action: u64, path: u64, manual: bool) {
+    provide { App, Kit, Books, Views, Messages, Shelf, Xml, Backup, Covers } {
+        position_job(View { raw },View { raw: path },true,manual)
+    }
+}
+@export("leaf_restore_request")
+pub fn restore_request(raw: u64, action: u64, path: u64) {
+    provide { App, Kit, Books, Views, Messages, Shelf, Xml, Backup, Covers } {
+        position_job(View { raw },View { raw: path },false,true)
+    }
+}
+
+@export("leaf_position_ready")
+pub fn position_ready(raw: u64, action: u64, data: u64) {
+    provide { App, Kit, Books, Messages, Shelf, Backup, Dialog, Monitor } {
+        let owner = View { raw }
+        let job = View { raw: data }
+        let path = lookup_field(job,c"path")
+        let record = record_for(owner,c"records",path)
+        if record.raw == 0 { return }
+        if numeric(lookup_field(job,c"write")) != 0 {
+            let ok = numeric(lookup_field(job,c"saved")) != 0
+            if !ok && numeric(lookup_field(job,c"manual")) == 0 {
+                if numeric(lookup_field(record,c"backup")) == 0 { return }
+                put_field(record,c"backup",Messages.boolean(Kit.number(),false))
+                Messages.save(owner)
+            }
+            let message = if ok { caption(c"Position saved in iCloud Drive → Leaf → Positions. Upload may still be pending.") }
+                else { caption(c"Could not save to iCloud Drive. Local progress is safe. Check iCloud Drive and try again.") }
+            App.send(owner,caption(c"notice"),message)
+            return
+        }
+        let snapshot = lookup_field(job,c"snapshot")
+        if snapshot.raw == 0 {
+            App.send(owner,caption(c"notice"),caption(c"No downloaded Leaf backup was found for this edition. If it’s downloading, try again shortly."))
+            return
+        }
+        if state(owner,c"active") != 0 { return }
+        let alert = Kit.new(Messages.alert())
+        Messages.title(alert,caption(c"Restore reading position?"))
+        let date = Backup.date(Books.dates(),Messages.double(lookup_field(snapshot,c"time")))
+        let stamp = Backup.format(Backup.formatter(),date,2,1)
+        let summary = Shelf.concat(lookup_field(record,c"title"),caption(c" • "))
+        summary = Shelf.concat(summary,Shelf.text(lookup_field(snapshot,c"percent")))
+        summary = Shelf.concat(Shelf.concat(summary,caption(c"% read on ")),stamp)
+        Dialog.explain(alert,Shelf.concat(summary,caption(c". This replaces your local position in Leaf.")))
+        let _ = Dialog.button(alert,caption(c"Restore"))
+        let _ = Dialog.button(alert,caption(c"Cancel"))
+        put_field(job,c"kind",caption(c"restore"))
+        show_sheet(owner,alert,job)
+        Kit.release(alert)
+    }
+}
+priv fn backup_handlers(cls: View) needs { Views, Kit } {
+    bind_view(cls,c"backupPosition:manual:",Views.leaf_backup().raw(),c"v@:@B")
+    bind_view(cls,c"restorePosition:",Views.leaf_restore_request().raw(),c"v@:@")
+    bind_view(cls,c"positionIO:",Views.leaf_position_io().raw(),c"v@:@")
+    bind_view(cls,c"positionReady:",Views.leaf_position_ready().raw(),c"v@:@")
+}

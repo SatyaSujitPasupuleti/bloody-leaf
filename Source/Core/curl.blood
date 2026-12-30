@@ -1,0 +1,29 @@
+namespace leafcore
+
+// Samples use AppKit points and monotonic seconds. Freeze span at touch-down.
+@repr(C) @derive(Copy) pub struct Curl {
+    x: f64
+    stamp: f64
+    speed: f64
+    span: f64
+    distance: f64
+    velocity: f64
+    direction: i64
+    commit: i64
+}
+
+pub fn curl(x: f64, time: f64, width: f64, last: f64, stamp: f64, previous: f64, span: f64) -> Curl {
+    let scale = if span > 0.0 { span } else { std.num.clamp(width * 0.3, 235.0, 390.0) }
+    let dt = if span > 0.0 { time - stamp } else { time - (time - 0.016) }
+    let delta = x - last
+    let instant = delta / std.num.max(0.006, dt)
+    let speed = if delta == 0.0 {
+        if dt > 0.07 { 0.0 } else { previous }
+    } else if dt > 0.09 { instant } else { 0.35 * previous + 0.65 * instant }
+    let direction: i64 = if x.abs() < 3.0 { 0 } else if x < 0.0 { -1 } else { 1 }
+    let distance = std.num.clamp((x.abs() - 3.0) / scale, 0.0, 1.0)
+    let velocity = speed * direction.to_f64() / scale
+    let projected = distance + std.num.clamp(velocity * 0.105, -0.34, 0.42)
+    let commit: i64 = if distance > 0.08 && projected >= 0.43 { 1 } else { 0 }
+    Curl { x, stamp: if delta == 0.0 { stamp } else { time }, speed, span: scale, distance, velocity, direction, commit }
+}

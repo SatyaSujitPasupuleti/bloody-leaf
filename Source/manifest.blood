@@ -1,0 +1,422 @@
+namespace reader
+
+// Objects are borrowed from the parsing thread's autorelease pool. The output
+// dictionary retains the selected strings and arrays before that pool drains.
+@repr(transparent) @derive(Copy) priv struct Node { priv raw: u64 }
+priv extern service Xml {
+    @objc("rangeOfString:options:range:") fn find(text: Node, term: Node, options: u64, move bounds: TextRange) -> TextRange
+    @objc("rangeOfComposedCharacterSequencesForRange:") fn composed(text: Node, move bounds: TextRange) -> TextRange
+    @objc("substringWithRange:") fn substring(text: Node, move bounds: TextRange) -> Node
+    @objc_class("NSXMLDocument") fn document() -> Node
+    @objc_class("NSXMLNode") fn node() -> Node
+    @objc_class("NSURL") fn urls() -> Node
+    @objc_class("NSData") fn data() -> Node
+    @objc_class("NSFileManager") fn files() -> Node
+    @objc_class("NSMutableString") fn mutable_string() -> Node
+    @objc("alloc") fn alloc(cls: Node) -> Node
+    @objc("autorelease") fn auto(obj: Node) -> Node
+    @objc("fileURLWithPath:") fn url(cls: Node, path: Node) -> Node
+    @objc("initWithContentsOfURL:options:error:") fn open(obj: Node, url: Node, options: u64, error: u64) -> Option<Node>
+    @objc("initWithData:options:error:") fn parse(obj: Node, bytes: Node, options: u64, error: u64) -> Option<Node>
+    @objc("stringByStandardizingPath") fn normalize(s: Node) -> Node
+    @objc("stringByResolvingSymlinksInPath") fn resolve(s: Node) -> Node
+    @objc("dataWithContentsOfFile:") fn load(cls: Node, file: Node) -> Option<Node>
+    @objc("stringWithContentsOfFile:encoding:error:") fn file_string(cls: Node, path: Node, encoding: u64, error: u64) -> Option<Node>
+    @objc("initWithData:encoding:") fn decode_text(obj: Node, bytes: Node, encoding: u64) -> Option<Node>
+    @objc("base64EncodedStringWithOptions:") fn base64(data: Node, options: u64) -> Node
+    @objc("attributeWithName:stringValue:") fn attr(cls: Node, name: Node, value: Node) -> Node
+    @objc("addAttribute:") fn attach(elem: Node, attr: Node)
+    @objc("XMLString") fn serialize(doc: Node) -> Option<Node>
+    @objc("string") fn empty(cls: Node) -> Node
+    @objc("appendString:") fn append_text(dest: Node, text: Node)
+    @objc("defaultManager") fn manager(cls: Node) -> Node
+    @objc("attributesOfItemAtPath:error:") fn info(manager: Node, path: Node, error: u64) -> Option<Node>
+    @objc("fileSize") fn size(attributes: Node) -> u64
+    @objc_class("NSString") fn string() -> Node
+    @objc_class("NSNumber") fn number() -> Node
+    @objc_class("NSMutableDictionary") fn dictionary() -> Node
+    @objc_class("NSMutableArray") fn array() -> Node
+    @objc_class("NSCharacterSet") fn charset() -> Node
+    @objc("whitespaceAndNewlineCharacterSet") fn spaces(cls: Node) -> Node
+    @objc("stringByTrimmingCharactersInSet:") fn trim(value: Node, set: Node) -> Option<Node>
+    @objc("stringWithUTF8String:") fn text(cls: Node, value: std.ffi.CStr) -> Node
+    @objc("numberWithLongLong:") fn box(cls: Node, n: i64) -> Node
+    @objc("stringValue") fn value(obj: Node) -> Option<Node>
+    @objc("dictionary") fn map(cls: Node) -> Node
+    @objc("array") fn list(cls: Node) -> Node
+    @objc("count") fn count(list: Node) -> i64
+    @objc("length") fn length(s: Node) -> u64
+    @objc("firstObject") fn first(list: Node) -> Option<Node>
+    @objc("objectAtIndex:") fn at(list: Node, index: i64) -> Node
+    @objc("objectForKey:") fn get(map: Node, key: Node) -> Option<Node>
+    @objc("allKeys") fn keys(map: Node) -> Node
+    @objc("setObject:forKey:") fn put(map: Node, value: Node, key: Node)
+    @objc("addObject:") fn append(list: Node, value: Node)
+    @objc("nodesForXPath:error:") fn query(doc: Node, selector: Node, error: u64) -> Option<Node>
+    @objc("attributeForName:") fn attribute(node: Node, key: Node) -> Option<Node>
+    @objc("isEqual:") fn equal(a: Node, b: Node) -> bool
+    @objc("stringByRemovingPercentEncoding") fn decode(s: Node) -> Option<Node>
+    @objc("stringByAppendingPathComponent:") fn join(path: Node, leaf: Node) -> Node
+    @objc("stringByDeletingLastPathComponent") fn parent(path: Node) -> Option<Node>
+    @objc("substringFromIndex:") fn suffix(s: Node, index: u64) -> Node
+    @objc("componentsSeparatedByString:") fn split(s: Node, token: Node) -> Option<Node>
+    @objc("stringByAppendingString:") fn concat(s: Node, suffix: Node) -> Node
+    @objc("lowercaseString") fn lower(s: Node) -> Option<Node>
+    @objc("lastPathComponent") fn leaf(path: Node) -> Option<Node>
+    @objc("pathExtension") fn ext(path: Node) -> Node
+    @objc("containsString:") fn includes(s: Node, part: Node) -> bool
+    @objc("hasPrefix:") fn prefix(s: Node, part: Node) -> bool
+}
+
+priv fn xml_value(obj: Node) -> Node needs { Xml } {
+    if obj.raw == 0 { return Node { raw: 0 } }
+    if Xml.value(obj) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_get(map: Node, key: Node) -> Node needs { Xml } {
+    if map.raw == 0 || key.raw == 0 { return Node { raw: 0 } }
+    if Xml.get(map, key) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_first(list: Node) -> Node needs { Xml } {
+    if list.raw == 0 { return Node { raw: 0 } }
+    if Xml.first(list) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_query(doc: Node, selector: Node, error: u64) -> Node needs { Xml } {
+    if doc.raw == 0 || selector.raw == 0 { return Node { raw: 0 } }
+    if Xml.query(doc, selector, error) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_attribute(node: Node, key: Node) -> Node needs { Xml } {
+    if node.raw == 0 || key.raw == 0 { return Node { raw: 0 } }
+    if Xml.attribute(node, key) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_decode(s: Node) -> Node needs { Xml } {
+    if s.raw == 0 { return Node { raw: 0 } }
+    if Xml.decode(s) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_trim(value: Node, set: Node) -> Node needs { Xml } {
+    if value.raw == 0 || set.raw == 0 { return Node { raw: 0 } }
+    if Xml.trim(value, set) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_split(s: Node, token: Node) -> Node needs { Xml } {
+    if s.raw == 0 || token.raw == 0 { return Node { raw: 0 } }
+    if Xml.split(s, token) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_parent(path: Node) -> Node needs { Xml } {
+    if path.raw == 0 { return Node { raw: 0 } }
+    if Xml.parent(path) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_lower(s: Node) -> Node needs { Xml } {
+    if s.raw == 0 { return Node { raw: 0 } }
+    if Xml.lower(s) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_leaf(path: Node) -> Node needs { Xml } {
+    if path.raw == 0 { return Node { raw: 0 } }
+    if Xml.leaf(path) is .Some(found) { found } else { Node { raw: 0 } }
+}
+
+priv fn xml_length(s: Node) -> u64 needs { Xml } {
+    if s.raw == 0 { return 0 }
+    Xml.length(s)
+}
+
+priv fn xml_count(list: Node) -> i64 needs { Xml } {
+    if list.raw == 0 { return 0 }
+    Xml.count(list)
+}
+
+priv fn xml_prefix(s: Node, part: Node) -> bool needs { Xml } {
+    if s.raw == 0 || part.raw == 0 { return false }
+    Xml.prefix(s, part)
+}
+
+priv fn xml_includes(s: Node, part: Node) -> bool needs { Xml } {
+    if s.raw == 0 || part.raw == 0 { return false }
+    Xml.includes(s, part)
+}
+
+priv fn xml_equal(a: Node, b: Node) -> bool needs { Xml } {
+    if a.raw == 0 || b.raw == 0 { return false }
+    Xml.equal(a, b)
+}
+
+priv fn literal(s: std.ffi.CStr) -> Node needs { Xml } {
+    Xml.text(Xml.string(), s)
+}
+
+priv fn present(s: Node) -> Node needs { Xml } {
+    if s.raw == 0 { literal(c"") } else { s }
+}
+
+priv fn nodes(doc: Node, xpath: std.ffi.CStr) -> Node needs { Xml } {
+    xml_query(doc, literal(xpath), 0)
+}
+
+priv fn attribute(node: Node, key: std.ffi.CStr) -> Node needs { Xml } {
+    xml_value(xml_attribute(node, literal(key)))
+}
+
+priv fn navigation(file: Node, memory: Node, labels: Node, ncx: bool) needs { Xml } {
+    let nav = read_xml(file, memory)
+    let links = if ncx { nodes(nav, c"//*[local-name()='navPoint']") } else { nodes(nav, c"//*[local-name()='a']") }
+    for i in 0i64..xml_count(links) {
+        let point = Xml.at(links, i)
+        let link = if ncx {
+            attribute(xml_first(nodes(point, c"./*[local-name()='content']")), c"src")
+        } else { attribute(point, c"href") }
+        let href = xml_decode(xml_first(xml_split(link, literal(c"#"))))
+        let label = if ncx { xml_first(nodes(point, c"./*[local-name()='navLabel']")) } else { point }
+        let name = xml_trim(xml_value(label), Xml.spaces(Xml.charset()))
+        if xml_length(href) > 0 && xml_length(name) > 0 {
+            let key = xml_leaf(href)
+            if xml_get(labels, key).raw == 0 { Xml.put(labels, name, key) }
+        }
+    }
+}
+
+priv fn chapter_names(items: Node, pages: Node, memory: Node) -> Node needs { Xml } {
+    let labels = Xml.map(Xml.dictionary())
+    let keys = Xml.keys(items)
+    for i in 0i64..xml_count(keys) {
+        let key = Xml.at(keys, i)
+        let file = xml_get(items, key)
+        let ncx = xml_equal(xml_lower(Xml.ext(file)), literal(c"ncx"))
+        if ncx || xml_includes(xml_lower(key), literal(c"nav")) || xml_includes(xml_lower(xml_leaf(file)), literal(c"toc")) {
+            navigation(file, memory, labels, ncx)
+        }
+    }
+    let names = Xml.list(Xml.array())
+    for i in 0i64..xml_count(pages) {
+        let name = xml_leaf(Xml.at(pages, i))
+        let label = xml_get(labels, name)
+        if label.raw != 0 { Xml.append(names, label) }
+        else if xml_includes(xml_lower(name), literal(c"cover")) || xml_prefix(name, literal(c"wrap0000")) {
+            Xml.append(names, literal(c"Cover"))
+        } else {
+            Xml.append(names, Xml.concat(literal(c"Section "), xml_value(Xml.box(Xml.number(), i + 1))))
+        }
+    }
+    names
+}
+
+// Resolve resources through the same confined disk or in-memory namespace
+// as the chapter loader. Spine order always comes from itemref, never the map.
+@export("leaf_manifest")
+pub fn manifest(base: u64, archive: u64, destination: u64) {
+    provide { Xml } {
+        let root = Node { raw: base }
+        let memory = Node { raw: archive }
+        let out = Node { raw: destination }
+        let container = read_xml(resource_path(root, literal(c"META-INF/container.xml"), memory), memory)
+        let entry = xml_first(nodes(container, c"//*[local-name()='rootfile']"))
+        let opf = resource_path(root, attribute(entry, c"full-path"), memory)
+        let doc = read_xml(opf, memory)
+        let directory = xml_parent(opf)
+        let relative = if xml_length(directory) >= xml_length(root) {
+            Xml.suffix(directory, xml_length(root))
+        } else { literal(c"") }
+        let items = Xml.map(Xml.dictionary())
+        let cover = Node { raw: 0 }
+        let cid = Node { raw: 0 }
+        let meta = nodes(doc, c"//*[local-name()='meta']")
+        for i in 0i64..xml_count(meta) {
+            let e = Xml.at(meta, i)
+            if xml_equal(attribute(e, c"name"), literal(c"cover")) { cid = attribute(e, c"content") }
+        }
+        let entries = nodes(doc, c"//*[local-name()='item']")
+        for i in 0i64..xml_count(entries) {
+            let e = Xml.at(entries, i)
+            let key = attribute(e, c"id")
+            let href = present(xml_decode(attribute(e, c"href")))
+            let file = resource_path(root, Xml.join(relative, href), memory)
+            if key.raw != 0 && file.raw != 0 { Xml.put(items, file, key) }
+            if xml_equal(key, cid) || xml_includes(attribute(e, c"properties"), literal(c"cover-image")) ||
+                (cover.raw == 0 && xml_prefix(attribute(e, c"media-type"), literal(c"image/")) && xml_includes(xml_lower(file), literal(c"cover"))) {
+                cover = file
+            }
+        }
+        let pages = Xml.list(Xml.array())
+        let spine = nodes(doc, c"//*[local-name()='itemref']")
+        for i in 0i64..xml_count(spine) {
+            let file = xml_get(items, present(attribute(Xml.at(spine, i), c"idref")))
+            if file.raw != 0 { Xml.append(pages, file) }
+        }
+        Xml.put(out, pages, literal(c"pages"))
+        Xml.put(out, chapter_names(items, pages, memory), literal(c"names"))
+        Xml.put(out, present(cover), literal(c"cover"))
+        Xml.put(out, present(xml_value(xml_first(nodes(doc, c"//*[local-name()='title']")))), literal(c"title"))
+        Xml.put(out, present(xml_value(xml_first(nodes(doc, c"//*[local-name()='creator']")))), literal(c"author"))
+    }
+}
+
+// All +1 objects are balanced in the archive worker's autorelease pool.
+// External XML entities stay disabled for disk and memory-backed books.
+priv fn read_xml(file: Node, memory: Node) -> Node needs { Xml } {
+    if file.raw == 0 { return Node { raw: 0 } }
+    let options = 524288u64
+    if memory.raw == 0 {
+        let url = Xml.url(Xml.urls(), file)
+        if Xml.open(Xml.alloc(Xml.document()), url, options, 0) is .Some(doc) {
+            return Xml.auto(doc)
+        }
+    } else if Xml.get(memory, file) is .Some(bytes) {
+        if Xml.parse(Xml.alloc(Xml.document()), bytes, options, 0) is .Some(doc) {
+            return Xml.auto(doc)
+        }
+    }
+    Node { raw: 0 }
+}
+
+priv fn resource_path(root: Node, name: Node, memory: Node) -> Node needs { Xml } {
+    if root.raw == 0 || xml_length(name) == 0 { return Node { raw: 0 } }
+    let joined = Xml.join(root, name)
+    if memory.raw != 0 {
+        let key = Xml.normalize(joined)
+        if xml_prefix(key, literal(c"/LeafArchive/")) { return key }
+    } else {
+        let path = Xml.resolve(joined)
+        let base = Xml.concat(Xml.resolve(root), literal(c"/"))
+        if xml_prefix(path, base) { return path }
+    }
+    Node { raw: 0 }
+}
+
+@export("leaf_resource_path")
+pub fn resource(root: u64, name: u64, memory: u64) -> u64 {
+    provide { Xml } {
+        resource_path(Node { raw: root }, Node { raw: name }, Node { raw: memory }).raw
+    }
+}
+
+priv fn content(file: Node, memory: Node) -> Node needs { Xml } {
+    if file.raw == 0 { return Node { raw: 0 } }
+    if memory.raw != 0 { return xml_get(memory, file) }
+    if Xml.load(Xml.data(), file) is .Some(bytes) { return bytes }
+    Node { raw: 0 }
+}
+
+priv fn utf8(file: Node, memory: Node) -> Node needs { Xml } {
+    if file.raw == 0 { return Node { raw: 0 } }
+    if memory.raw == 0 {
+        if Xml.file_string(Xml.string(), file, 4, 0) is .Some(s) { return s }
+    } else if Xml.get(memory, file) is .Some(bytes) {
+        if Xml.decode_text(Xml.alloc(Xml.string()), bytes, 4) is .Some(s) { return Xml.auto(s) }
+    }
+    Node { raw: 0 }
+}
+
+priv fn images(nodes_list: Node, root: Node, directory: Node, memory: Node) needs { Xml } {
+    for i in 0i64..xml_count(nodes_list) {
+        let elem = Xml.at(nodes_list, i)
+        let src = attribute(elem, c"src")
+        if src.raw == 0 { src = attribute(elem, c"xlink:href") }
+        if src.raw == 0 { src = attribute(elem, c"href") }
+        let name = xml_decode(src)
+        if xml_length(name) == 0 { continue }
+        let path = resource_path(root, Xml.join(directory, name), memory)
+        if path.raw == 0 { continue }
+        let ext = xml_lower(Xml.ext(path))
+        if !(xml_equal(ext,literal(c"jpg")) || xml_equal(ext,literal(c"jpeg")) ||
+            xml_equal(ext,literal(c"png")) || xml_equal(ext,literal(c"gif")) ||
+            xml_equal(ext,literal(c"webp"))) { continue }
+        let bytes = content(path, memory)
+        if bytes.raw != 0 {
+            let encoded = Xml.base64(bytes, 0)
+            Xml.attach(elem, Xml.attr(Xml.node(), literal(c"picture"), encoded))
+        }
+    }
+}
+
+priv fn stylesheet(doc: Node, root: Node, directory: Node, memory: Node) -> Node needs { Xml } {
+    let styles = Xml.empty(Xml.mutable_string())
+    let links = nodes(doc, c"//*[local-name()='link']")
+    for i in 0i64..xml_count(links) {
+        let href = xml_decode(attribute(Xml.at(links, i), c"href"))
+        if href.raw == 0 || !xml_equal(xml_lower(Xml.ext(href)), literal(c"css")) { continue }
+        let path = resource_path(root, Xml.join(directory, href), memory)
+        if path.raw == 0 { continue }
+        if memory.raw != 0 {
+            let size = xml_length(xml_get(memory, path))
+            if size == 0 || size >= 512000 { continue }
+        } else {
+            if Xml.info(Xml.manager(Xml.files()), path, 0) is .Some(meta) {
+                if Xml.size(meta) >= 512000 { continue }
+            } else { continue }
+        }
+        let css = utf8(path, memory)
+        if css.raw != 0 { Xml.append_text(styles, css) }
+        if Xml.length(styles) > 512000 { break }
+    }
+    styles
+}
+
+@export("leaf_chapter")
+pub fn chapter(source: u64, index: i64, output: u64) -> i64 {
+    provide { Xml } {
+        let info = Node { raw: source }
+        let pages = xml_get(info, literal(c"pages"))
+        if index < 0 || index >= xml_count(pages) { return 0 }
+        let root = xml_get(info, literal(c"root"))
+        let memory = xml_get(info, literal(c"memory"))
+        let file = Xml.at(pages, index)
+        let parent = xml_parent(file)
+        if root.raw == 0 || xml_length(parent) < xml_length(root) { return 0 }
+        let directory = Xml.suffix(parent, Xml.length(root))
+        let doc = read_xml(file, memory)
+        let html = Node { raw: 0 }
+        if doc.raw != 0 {
+            images(nodes(doc, c"//*[local-name()='img']"), root, directory, memory)
+            images(nodes(doc, c"//*[local-name()='image']"), root, directory, memory)
+            if Xml.serialize(doc) is .Some(text) { html = text }
+        }
+        if html.raw == 0 { html = utf8(file, memory) }
+        if html.raw == 0 { return 0 }
+        let result = Node { raw: output }
+        Xml.put(result, Xml.box(Xml.number(), index), literal(c"i"))
+        Xml.put(result, html, literal(c"html"))
+        Xml.put(result, stylesheet(doc, root, directory, memory), literal(c"css"))
+        1
+    }
+}
+
+// NSString ranges and DOM text offsets both use UTF-16 code units. Expand
+// only the preview to grapheme boundaries, retaining the exact match offset.
+@repr(C) @derive(Copy) priv struct TextRange { location: u64, length: u64 }
+
+@export("leaf_search_chapter")
+pub fn search_chapter(file: u64, archive: u64, query: u64, chapter: i64, output: u64) {
+    provide { Xml } {
+        if file == 0 || query == 0 || output == 0 { return }
+        let hits = Node { raw: output }
+        let term = Node { raw: query }
+        if Xml.count(hits) >= 80 || Xml.length(term) == 0 { return }
+        let doc = read_xml(Node { raw: file }, Node { raw: archive })
+        let text = xml_value(xml_first(nodes(doc, c"//*[local-name()='body']")))
+        let size = xml_length(text)
+        if size == 0 { return }
+        let page = Xml.box(Xml.number(), chapter)
+        let start = 0u64
+        while start < size && Xml.count(hits) < 80 {
+            let match_range = Xml.find(text, term, 1, TextRange { location: start, length: size - start })
+            if match_range.length == 0 || match_range.location >= size { break }
+            start = match_range.location + match_range.length
+            let low = if match_range.location > 24 { match_range.location - 24 } else { 0u64 }
+            let high = std.num.min(size, start + 38)
+            let preview = Xml.composed(text, TextRange { location: low, length: high - low })
+            let hit = Xml.map(Xml.dictionary())
+            Xml.put(hit, page, literal(c"i"))
+            Xml.put(hit, Xml.box(Xml.number(), match_range.location.to_i64()), literal(c"char"))
+            Xml.put(hit, term, literal(c"term"))
+            Xml.put(hit, Xml.substring(text, move preview), literal(c"preview"))
+            Xml.append(hits, hit)
+        }
+    }
+}

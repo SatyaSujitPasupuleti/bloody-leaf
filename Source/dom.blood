@@ -1,0 +1,128 @@
+namespace reader
+
+priv extern service Dom {
+    @objc("childNodes") fn children(node: View) -> View
+    @objc("parentNode") fn parent(node: View) -> Option<View>
+    @objc("splitText:") fn split(node: View, offset: u32) -> View
+    @objc("insertBefore:refChild:") fn insert(node: View, child: View, other: View) -> View
+    @objc("removeChild:") fn detach(node: View, child: View) -> View
+    @objc("querySelectorAll:") fn query(node: View, selector: View) -> View
+    @objc("length") fn size(list: View) -> u32
+    @objc("item:") fn item(list: View, index: u32) -> View
+    @objc("createRange") fn range(doc: View) -> View
+    @objc("setStart:offset:") fn start(range: View, node: View, offset: i32)
+    @objc("setEnd:offset:") fn end(range: View, node: View, offset: i32)
+    @objc("setSelectedDOMRange:affinity:") fn select(web: View, range: View, affinity: u64)
+    @objc("DOMDocument") fn document(frame: View) -> View
+    @objc("getElementById:") fn element(doc: View, id: View) -> View
+    @objc("setTextContent:") fn text(node: View, value: View)
+    @objc("textContent") fn content(node: View) -> View
+    @objc("setAttribute:value:") fn attr(node: View, key: View, value: View)
+    @objc("hasAttribute:") fn has(node: View, key: View) -> bool
+    @objc("getAttribute:") fn get(node: View, key: View) -> Option<View>
+    @objc("removeAttribute:") fn remove(node: View, key: View)
+    @objc("createElement:") fn create(doc: View, tag: View) -> View
+    @objc("appendChild:") fn append(node: View, child: View) -> View
+    @objc("style") fn style(node: View) -> View
+    @objc("setProperty:value:priority:") fn set(style: View, key: View, value: View, priority: View)
+    @objc("clientWidth") fn width(node: View) -> i32
+    @objc("clientHeight") fn height(node: View) -> i32
+    @objc("scrollWidth") fn width_all(node: View) -> i32
+    @objc("offsetLeft") fn left(node: View) -> i32
+    @objc("stringValue") fn string(n: View) -> View
+    @objc("addEventListener:listener:useCapture:") fn listen(obj: View, name: View, listener: View, capture: bool)
+}
+
+priv fn el(doc: View, id: std.ffi.CStr) -> View needs { Dom, Kit } {
+    Dom.element(doc,caption(id))
+}
+priv fn attr(node: View, key: std.ffi.CStr, value: View) needs { Dom, Kit } {
+    Dom.attr(node,caption(key),value)
+}
+priv fn css(node: View, key: std.ffi.CStr, value: View) needs { Dom, Kit } {
+    Dom.set(Dom.style(node),caption(key),value,caption(c""))
+}
+priv fn conceal(node: View, hidden: bool) needs { Dom, Kit } {
+    if hidden { attr(node,c"hidden",caption(c"")) } else { Dom.remove(node,caption(c"hidden")) }
+}
+priv fn digits(value: i64) -> View needs { Dom, Kit } {
+    Dom.string(Kit.integer(Kit.number(),value))
+}
+priv fn units(value: f64, suffix: std.ffi.CStr) -> View needs { Dom, Kit, App } {
+    Kit.join(Dom.string(App.real(Kit.number(),value)),caption(suffix))
+}
+priv fn post_event(owner: View, key: std.ffi.CStr, n: i64, value: View) needs { App, Kit, Shelf, Messages, Views } {
+    let args = Kit.list(Kit.array())
+    Kit.append(args,caption(key))
+    Kit.append(args,Kit.integer(Kit.number(),n))
+    if value.raw != 0 { Kit.append(args,value) }
+    route_command(owner,args)
+}
+
+@export("leaf_dom_loaded")
+pub fn dom_loaded(raw: u64, action: u64, view: u64, frame: u64) {
+    provide { Kit, App, Web, Dom, Messages, Shelf } {
+        let owner = View { raw }
+        if state(owner,c"web") != view || Web.frame(View { raw: view }).raw != frame { return }
+        let doc = Dom.document(View { raw: frame })
+        assign(owner,c"document",doc.raw)
+        Dom.listen(doc,caption(c"click"),owner,true)
+        Dom.listen(doc,caption(c"mousemove"),owner,true)
+        Dom.listen(doc,caption(c"keydown"),owner,true)
+        Dom.listen(doc,caption(c"input"),owner,true)
+        reader_ready(owner)
+    }
+}
+
+priv fn dispatch_reader(owner: View, name: View, data: View) needs { Kit, App, Messages, Shelf, Dom, Views, Type, Indexer, Xml, CurlView } {
+    if data.raw == 0 { return }
+    let doc = member(owner,c"document")
+    if doc.raw == 0 { return }
+    if named(name,c"turn") || named(name,c"dragPage") { turn_input(owner,data,named(name,c"dragPage")); return }
+    if named(name,c"settings") {
+        let layout = lookup_field(data,c"layout")
+        if numeric(lookup_field(data,c"layoutVersion")) == 0 && (layout.raw == 0 || !named(layout,c"Two pages")) {
+            put_field(data,c"layout",caption(c"One page"))
+        }
+        assign(owner,c"prefs",data.raw)
+    }
+    if named(name,c"results") { show_matches(owner,data) }
+    if named(name,c"notice") || named(name,c"fail") {
+        if named(name,c"fail") { clear_sheet(owner); assign(owner,c"destination",0) }
+        show_notice(owner,data)
+    }
+    if named(name,c"paper") { begin_reading(owner,data,true); wake_reader(owner); bookmark_state(owner,false) }
+    if named(name,c"pdfPosition") { assign(owner,c"chapterIndex",data.raw); bookmark_state(owner,false) }
+    if named(name,c"chapterPreview") && state(owner,c"incoming") != 0 && numeric(lookup_field(data,c"token")) == counter(owner,c"previewSerial") {
+        let article = CurlView.first(member(owner,c"incoming"))
+        css(article,c"transform",caption(c"none"))
+        let _ = typeset(doc,article,data)
+        let stride = Messages.double(member(owner,c"stride"))
+        let count = pages.page_count(Dom.width_all(article).to_f64(),Dom.width(el(doc,c"reader")).to_f64()*0.08,stride)
+        let col = if counter(owner,c"foldDirection") < 0 { pages.snap(count-1.0,count,counter(owner,c"columns").to_f64()) } else { 0.0 }
+        translate(article,-col*stride)
+        if counter(owner,c"columns") == 2 {
+            let ink = member(owner,c"ink")
+            Dom.text(ink,caption(c""))
+            let _ = Dom.append(ink,CurlView.clone(article,true))
+        }
+    }
+    if named(name,c"chapter") {
+        let book = lookup_field(data,c"record")
+        begin_reading(owner,book,false)
+        wake_reader(owner)
+        assign(owner,c"textMap",typeset(doc,el(doc,c"text"),data).raw)
+        assign(owner,c"chapterIndex",lookup_field(data,c"i").raw)
+        assign(owner,c"chapterCount",lookup_field(data,c"count").raw)
+        assign(owner,c"chapterNames",lookup_field(data,c"names").raw)
+        assign(owner,c"chapterFiles",lookup_field(data,c"files").raw)
+        let target = fallback(member(owner,c"destination"),lookup_field(book,c"anchor"))
+        if target.raw == 0 {
+            target = Kit.map(Kit.dictionary())
+            put_field(target,c"f",lookup_field(book,c"offset"))
+        }
+        paginate(owner,target)
+        assign(owner,c"destination",0)
+        post_event(owner,c"pageReady",counter(owner,c"pageCount"),View { raw: 0 })
+    }
+}
